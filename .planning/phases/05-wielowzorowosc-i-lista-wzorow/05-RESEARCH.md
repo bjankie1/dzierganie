@@ -420,17 +420,17 @@ if (!launched) {
 | A3 | `npx -y firebase-tools@latest` pobierze się poprawnie w tym środowisku przy finalnym deployu (zweryfikowano obecność `npx` i `FIREBASE_TOKEN`, nie pobierano paczki podczas researchu). | Environment Availability / State of the Art | Jeśli sieć npm jest niedostępna przy deployu, deploy wymaga uruchomienia poza sandboxem lub przez CI/użytkownika. |
 | A4 | Wartość bazowa estymacji wysokości karty rzędu (~`165.0 px`) w `TabStepsView` wystarczy do szybkiego trafienia `SliverList.builder` w 1–3 skokach. | Architecture Patterns (Pattern 3) | Pętla korekcyjna (do 6 kroków) na podstawie faktycznie zamontowanego wiersza gwarantuje dotarcie nawet dla dłuższych/krótszych kart na mobile `390×844`. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Czy podczas `D-06` zmiana `needleMm` / `ribNeedleMm` powinna pytać o zerowanie postępu?**
    - *Co wiemy:* Obie wartości pojawiają się w tekstach instrukcji (`raglan_engine.dart:503,537,1989,2220`), więc zgodnie z literalnym brzmieniem `D-06` („wpływającego na przeliczenie rzędów”) i konserwatywnym podejściem zostały włączone do zbioru strukturalnego.
-   - *Rekomendacja:* Zostawić w zbiorze strukturalnym (zmiana rozmiaru drutów oznacza inną próbkę).
+   - *RESOLVED:* Tak — `needleMm` oraz `ribNeedleMm` pozostają w zbiorze strukturalnym `hasStructuralDifferenceFrom` w `05-01-PLAN.md` (zmiana rozmiaru drutów oznacza inną próbkę).
 2. **Co z `notes` w modelu UI?**
    - *Co wiemy:* `SavedCloudProject.notes` istnieje i zapisuje się w Firestore (`cloud_projects_service.dart:201,220,232`), a `StudioShell._activeNotes` jest przekazywane przy zapisie/duplikacji — ale żaden formularz UI obecnie nie edytuje `notes`.
-   - *Rekomendacja:* Nie dodawać nowego pola `notes` w Fazie 5 (poza zakresem `D-01..D-12`); nadal zachowywać `_activeNotes` przy zapisie i klonowaniu.
+   - *RESOLVED:* Nie dodajemy nowego pola `notes` w UI w Fazie 5 (poza zakresem `D-01..D-12`); `_activeNotes` jest zachowywane przy zapisie, aktualizacji i klonowaniu (`05-02-PLAN.md`).
 3. **Czy `flutter build web --release` i `firebase deploy --only hosting` mają być częścią automatycznego wykonania fazy?**
    - *Co wiemy:* `ROADMAP.md:75` (SC-6) jawnie wymienia testy, build produkcyjny Web i wdrożenie live po uzgodnieniu `05-CONTEXT.md`. `FIREBASE_TOKEN` jest ustawione.
-   - *Rekomendacja:* Wykonać `flutter build web --release` i `firebase deploy --only hosting` (bez `firestore.rules`) jako ostatni wave, zakończony `checkpoint:human-verify` na żywym URL `https://pracownia-raglanu-4827.web.app`.
+   - *RESOLVED:* Tak — `05-03-PLAN.md` (Wave 3) zawiera `flutter build web --release` (z `pracownia-raglanu-db`) oraz `npx -y firebase-tools@latest deploy --only hosting` (bez `firestore.rules`), zakończony `checkpoint:human-verify` na `https://pracownia-raglanu-4827.web.app`.
 
 ## Environment Availability
 

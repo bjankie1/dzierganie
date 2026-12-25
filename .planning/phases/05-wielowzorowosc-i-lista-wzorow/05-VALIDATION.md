@@ -27,10 +27,11 @@ created: "2026-12-25"
 
 ## Sampling Rate
 
-- **After every task commit:** Run `/opt/flutter/bin/flutter analyze && /opt/flutter/bin/flutter test test/widget_test.dart`
-- **After every plan wave:** Run `/opt/flutter/bin/flutter analyze && /opt/flutter/bin/flutter test`
+- **Wave 1 (05-01):** `/opt/flutter/bin/flutter analyze && /opt/flutter/bin/flutter test test/raglan_engine_test.dart test/widget_test.dart`
+- **Wave 2 (05-02):** w trakcie Task 1–2 kontrole strukturalne `grep` (bo kontrakty widoków spinają się z `StudioShell` dopiero w Task 3), w Task 3 `/opt/flutter/bin/flutter analyze && test -z "$(git diff -- firestore.rules)"` (suita `test/widget_test.dart` aktualizowana w Wave 3 Task 1 pod `D-04`/`D-09`)
+- **Wave 3 (05-03):** `/opt/flutter/bin/flutter analyze && /opt/flutter/bin/flutter test` po Task 1; release build + Hosting deploy (~2 min, świadomie >30 s) w Task 2 przed `checkpoint:human-verify`
 - **Before `/gsd-verify-work`:** Full suite must be green + `flutter build web --release` + live Hosting deploy & `checkpoint:human-verify`
-- **Max feedback latency:** 30 seconds (unit/widget)
+- **Max feedback latency:** 30 seconds (unit/widget); release build/deploy w 05-03 Task 2 jest osobnym krokiem wdrożeniowym (>30 s)
 
 ---
 
@@ -38,12 +39,12 @@ created: "2026-12-25"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 05-01-01 | 01 | 1 | PAT-01 / D-04, D-09 | T-05-01 / — | Nazwa `1..120` znaków, neutralne domyślne (`cardigan`/`pullover`/`hat`) i wzór Małgosi przechodzą 7/7 niezmienników | unit + widget | `/opt/flutter/bin/flutter test test/raglan_engine_test.dart test/widget_test.dart` | ✅ rozszerzyć | ⬜ pending |
+| 05-01-01 | 01 | 1 | PAT-01 / D-04, D-09 | T-05-01, T-05-02 | `Uri(scheme: 'mailto', path: kAdminEmailLower)` tylko ze stałej; `buildBoundedCopyTitle` przycina przed sufiksem `(kopia)`; neutralne domyślne (`cardigan`/`pullover`/`hat`) i wzór Małgosi przechodzą 7/7 niezmienników | unit + widget | `/opt/flutter/bin/flutter test test/raglan_engine_test.dart test/widget_test.dart` | ✅ rozszerzyć | ⬜ pending |
 | 05-01-02 | 01 | 1 | PAT-01 / D-06 | — | `hasStructuralDifferenceFrom` wykrywa zmiany konstrukcyjne i ignoruje `id`/`titlePl`/kolory/`mohairFuzz`/zapas motków | unit | `/opt/flutter/bin/flutter test test/raglan_engine_test.dart` | ❌ W0 | ⬜ pending |
-| 05-02-01 | 02 | 2 | PAT-05 / D-01, D-02, D-03 | T-05-02 | `Uri(scheme: 'mailto', path: kAdminEmailLower)` tylko ze stałej; brak zapytań `knitting_projects` dla konta spoza `allowed_users`; `firestore.rules` nietknięte | widget (DI fake) + diff check | `/opt/flutter/bin/flutter test test/phase5_flows_test.dart` | ❌ W0 | ⬜ pending |
-| 05-02-02 | 02 | 2 | PAT-06 / D-08 | T-05-03 | Zero zapisów gościa w Firestore i `SharedPreferences`; `Wyloguj` czyści RAM (wzór, postęp, lista, czat AI, zdjęcie) | widget (DI fake) | `/opt/flutter/bin/flutter test test/widget_test.dart test/phase5_flows_test.dart` | ✅/❌ W0 | ⬜ pending |
-| 05-02-03 | 02 | 2 | PAT-01, PAT-02 / D-06, D-07, D-11 | — | Dialog 3-opcyjny ochrony postępu (`completedRowsCount > 0`), dialog szkicu gościa po zalogowaniu, otwarcie rozpoczętego wzoru na pierwszym nieukończonym rzędzie | widget (DI fake) | `/opt/flutter/bin/flutter test test/phase5_flows_test.dart` | ❌ W0 | ⬜ pending |
-| 05-02-04 | 02 | 2 | PAT-03, PAT-04 / D-05, D-10, D-12 | T-05-04 | Brak ręcznego zapisu, serializowany auto-save (`800 ms` / `350 ms` + flush), anulowanie timera przed usunięciem, `Duplikuj` z dialogiem nazwy i otwarciem kopii `0%`, pusty stan | widget (DI fake + fakeAsync) | `/opt/flutter/bin/flutter test test/phase5_flows_test.dart` | ❌ W0 | ⬜ pending |
+| 05-02-01 | 02 | 2 | PAT-05 / D-01, D-02, D-03 | T-05-03, T-05-08 | Brak zapytań `knitting_projects` dla konta spoza `allowed_users`; `firestore.rules` nietknięte; jednolity `UnauthorizedAccessPanel` | widget (DI fake) + diff check | `/opt/flutter/bin/flutter test test/phase5_flows_test.dart` | ❌ W0 | ⬜ pending |
+| 05-02-02 | 02 | 2 | PAT-06 / D-08 | T-05-04 | Zero zapisów gościa w Firestore i `SharedPreferences`; `Wyloguj` czyści RAM (wzór, postęp, lista, czat AI, zdjęcie) | widget (DI fake) | `/opt/flutter/bin/flutter test test/widget_test.dart test/phase5_flows_test.dart` | ✅/❌ W0 | ⬜ pending |
+| 05-02-03 | 02 | 2 | PAT-01, PAT-02 / D-06, D-07, D-11 | T-05-06 | Dialog 3-opcyjny ochrony postępu (`completedRowsCount > 0`), dialog szkicu gościa po zalogowaniu, otwarcie rozpoczętego wzoru na pierwszym nieukończonym rzędzie | widget (DI fake) | `/opt/flutter/bin/flutter test test/phase5_flows_test.dart` | ❌ W0 | ⬜ pending |
+| 05-02-04 | 02 | 2 | PAT-03, PAT-04 / D-05, D-10, D-12 | T-05-05, T-05-07 | Brak ręcznego zapisu, serializowany auto-save (`800 ms` / `350 ms` + flush), anulowanie timera przed usunięciem, `Duplikuj` z dialogiem nazwy i otwarciem kopii `0%`, build z `pracownia-raglanu-db` | widget (DI fake + fakeAsync) | `/opt/flutter/bin/flutter test test/phase5_flows_test.dart` | ❌ W0 | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
