@@ -4,11 +4,11 @@ milestone: v1.0
 current_phase: 05
 current_phase_name: Wielowzorowość, Lista wzorów i automatyczny zapis w bazie
 status: executing
-stopped_at: Phase 5 context gathered
-last_updated: "2026-12-25T21:43:15.204Z"
+stopped_at: Completed 05-01-PLAN.md
+last_updated: "2026-12-25T21:48:01.183Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 05 execution started
-state_head: 90b0ace69e1984950d5018d5b25bff291755f2bc
+state_head: 4a5c6f08290d4b51b4222fdfb0509b89a0410fd8
 progress:
   total_phases: 5
   completed_phases: 4
@@ -28,8 +28,8 @@ See: .planning/PROJECT.md (updated 2026-12-25)
 ## Current Position
 
 Phase: 05 (Wielowzorowość, Lista wzorów i automatyczny zapis w bazie) — EXECUTING
-Plan: 1 of 3
-Status: Executing Phase 05
+Plan: 2 of 3
+Status: Ready to execute
 Last activity: 2026-12-25 — Phase 05 execution started
 
 Progress: [████████░░] 80%
@@ -56,6 +56,12 @@ Progress: [████████░░] 80%
 - `flutter build web --release` (z `--dart-define`): **sukces** (`106,2 s`, `Wasm dry run succeeded.`)
 - `firebase deploy --only hosting`: **sukces** (`HTTP/2 200` na `https://pracownia-raglanu-4827.web.app`)
 
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 05 P01 | 4 min | 3 tasks | 6 files |
+
 ## Accumulated Context
 
 ### Decisions
@@ -63,6 +69,9 @@ Progress: [████████░░] 80%
 - [Baseline]: `use_worktrees: false` w `.planning/config.json` dla kompatybilności ze zdalnym kontenerem Antigravity.
 - [Baseline]: `mode: interactive` oraz jawne bramki `workflow.discuss_mode: "discuss"`, `workflow.research: true`, `workflow.plan_check: true`, `workflow.verifier: true`, `hooks.workflow_guard: true`.
 - [Phase 5]: Aplikacja live na Firebase Hosting **nie została cofnięta** zgodnie z decyzją użytkownika; Faza 5 oczekuje na sesję `/gsd-discuss-phase 5` w celu przeglądu i ewentualnej korekty szarych stref.
+- [Phase 05]: 05-01: needleMm i ribNeedleMm pozostają polami strukturalnymi w hasStructuralDifferenceFrom (D-06, Open Question #1).
+- [Phase 05]: 05-01: mailto URI w UnauthorizedAccessPanel tworzone wyłącznie ze stałej kAdminEmailLower z fallbackiem Clipboard.setData (D-03, T-05-01).
+- [Phase 05]: 05-01: Zachowano wszystkie 3 wpisy builtInPresets; dodano createNeutralConfigForType dla cardigan/pullover/hat (D-04, D-09).
 
 ### Pending Todos
 
@@ -74,6 +83,6 @@ Progress: [████████░░] 80%
 
 ## Session Continuity
 
-Last session: 2026-12-25T21:01:33.844Z
-Stopped at: Phase 5 context gathered
-Resume file: .planning/phases/05-wielowzorowosc-i-lista-wzorow/05-CONTEXT.md
+Last session: 2026-12-25T21:48:01.122Z
+Stopped at: Completed 05-01-PLAN.md
+Resume file: None

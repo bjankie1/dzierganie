@@ -73,11 +73,11 @@ Aplikacja Flutter Web / PWA dla Małgosi (`https://pracownia-raglanu-4827.web.ap
   4. Debounced auto-save po zmianie parametrów (`800 ms`) i odznaczeniu rzędów (`350 ms`) z natychmiastowym zapisem przy zmianie ekranu.
   5. Pełna praca w trybie gościa w pamięci bez zapisu do bazy i pamięci lokalnej.
   6. Testy widgetowe/jednostkowe, build produkcyjny Web i wdrożenie live przechodzą po uzgodnieniu `05-CONTEXT.md`.
-**Plans**: 3 plans
+**Plans**: 1/3 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 05-01-PLAN.md — Wave 1: `url_launcher: ^6.3.3`, współdzielony `UnauthorizedAccessPanel` (`D-03`), helpery domenowe (`D-06`, `D-09`, `D-10`, `D-11`) z zachowaniem `builtInPresets` (`D-04`) i testy jednostkowe
+- [x] 05-01-PLAN.md — Wave 1: `url_launcher: ^6.3.3`, współdzielony `UnauthorizedAccessPanel` (`D-03`), helpery domenowe (`D-06`, `D-09`, `D-10`, `D-11`) z zachowaniem `builtInPresets` (`D-04`) i testy jednostkowe
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 05-02-PLAN.md — Wave 2: Utwardzenie `CloudProjectsService`, aktualizacja `PatternsListView`, `TabSetupView`, `TabStepsView`, `TabVerifierAssistantView` oraz orkiestracja DI/auto-save/dialogów w `StudioShell` (`D-01..D-12`)
