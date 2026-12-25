@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+const int kMaxPatternTitleLength = 120;
+
 enum GarmentType {
   cardigan('cardigan', 'Kardigan rozpinany'),
   pullover('pullover', 'Sweter w okrążeniach'),
@@ -443,11 +445,98 @@ class RaglanConfig {
     return RaglanConfig.fromJson(current);
   }
 
+  // Pola pozakonstrukcyjne, których zmiana nie wyzwala dialogu ochrony
+  // postępu (D-06). Uwaga (Open Question #1 z 05-RESEARCH.md): `needleMm` i
+  // `ribNeedleMm` celowo pozostają polami strukturalnymi, ponieważ pojawiają
+  // się w tekstach instrukcji i zmiana rozmiaru drutów oznacza inną próbkę.
+  static const Set<String> _nonStructuralKeys = {
+    'id',
+    'titlePl',
+    'yarnPrimaryColor',
+    'yarnMohairColor',
+    'mohairFuzz',
+    'primaryYarnName',
+    'secondaryYarnName',
+    'primarySkeinsAvailable',
+    'primaryMetersPerSkein',
+    'secondarySkeinsAvailable',
+    'secondaryMetersPerSkein',
+  };
+
+  /// Zwraca `true`, gdy między konfiguracjami różni się dowolne pole
+  /// konstrukcyjne (z tolerancją zmiennoprzecinkową `1e-6` dla liczb).
+  bool hasStructuralDifferenceFrom(RaglanConfig other) {
+    final a = toJson();
+    final b = other.toJson();
+    for (final key in a.keys) {
+      if (_nonStructuralKeys.contains(key)) continue;
+      final va = a[key];
+      final vb = b[key];
+      if (va is num && vb is num) {
+        if ((va - vb).abs() > 1e-6) return true;
+      } else if (va != vb) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   String get progressStorageKey {
     final raw =
         '${id}_${garmentType.id}_${gaugeSts}_${gaugeRows}_${mainStitch}_${raglanLineStyle.id}_${chestCircCm}_$neckCircCm';
     return base64Url.encode(utf8.encode(raw)).replaceAll('=', '');
   }
+}
+
+/// Buduje nazwę kopii mieszczącą się w limicie [kMaxPatternTitleLength] znaków,
+/// zawsze zachowując sufiks ` (kopia)` przez przycięcie części bazowej (D-10).
+String buildBoundedCopyTitle(String original) {
+  const suffix = ' (kopia)';
+  const maxLen = kMaxPatternTitleLength;
+  final trimmed = original.trim();
+  final base = trimmed.isEmpty ? 'Wzór raglanowy' : trimmed;
+  final trimmedBase = base.length + suffix.length <= maxLen
+      ? base
+      : base.substring(0, maxLen - suffix.length).trimRight();
+  return '$trimmedBase$suffix';
+}
+
+/// Wyznacza sekcję (`'body'` lub `'sleeves'`), numer i indeks pierwszego
+/// nieukończonego rzędu. Jeśli ukończono wszystkie rzędy, zwraca `allDone: true`
+/// i `rowNumber: null` (D-11).
+({String section, int? rowNumber, int index, bool allDone})
+    findFirstIncompleteTarget(
+  CompiledPattern pattern,
+  Set<int> completedBodyRows,
+  Set<int> completedSleeveRows,
+) {
+  for (var i = 0; i < pattern.rows.length; i++) {
+    final r = pattern.rows[i];
+    if (!completedBodyRows.contains(r.rowNumber)) {
+      return (
+        section: 'body',
+        rowNumber: r.rowNumber,
+        index: i,
+        allDone: false,
+      );
+    }
+  }
+  final hasSleeves = pattern.config.garmentType != GarmentType.hat &&
+      pattern.sleeveRows.isNotEmpty;
+  if (hasSleeves) {
+    for (var i = 0; i < pattern.sleeveRows.length; i++) {
+      final r = pattern.sleeveRows[i];
+      if (!completedSleeveRows.contains(r.rowNumber)) {
+        return (
+          section: 'sleeves',
+          rowNumber: r.rowNumber,
+          index: i,
+          allDone: false,
+        );
+      }
+    }
+  }
+  return (section: 'body', rowNumber: null, index: 0, allDone: true);
 }
 
 class SectionMeta {
