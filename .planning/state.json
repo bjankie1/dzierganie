@@ -1,0 +1,38 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": "v1.0",
+  "phases": [
+    {
+      "number": "1",
+      "name": "Silnik deterministyczny w Dart + testy jednostkowe",
+      "status": "complete"
+    },
+    {
+      "number": "2",
+      "name": "Wizualizacja 3D, Wykrój 2D i responsywny UI (Flutter Web/PWA)",
+      "status": "complete"
+    },
+    {
+      "number": "3",
+      "name": "Warstwa Firebase, AI Logic i reguły bezpieczeństwa",
+      "status": "complete"
+    },
+    {
+      "number": "4",
+      "name": "Provisioning chmury i wdrożenie live",
+      "status": "complete"
+    },
+    {
+      "number": "5",
+      "name": "Wielowzorowość, Lista wzorów i automatyczny zapis w bazie",
+      "status": "pending"
+    }
+  ],
+  "next": {
+    "command": "/gsd-progress",
+    "label": "Show progress",
+    "reason": "Unsure of state — showing progress"
+  },
+  "updated_at": "2026-12-25T21:30:40.831Z"
+}
