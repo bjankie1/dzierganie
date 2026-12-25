@@ -793,6 +793,7 @@ class _StudioShellState extends State<StudioShell> {
       index: _tabIndex,
       children: [
         TabSetupView(
+          key: ValueKey('setup_${_sessionEpoch}_$_activeProjectId'),
           authState: auth,
           config: _config,
           pattern: _pattern,

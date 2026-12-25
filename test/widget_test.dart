@@ -23,7 +23,7 @@ void main() {
 
     expect(find.text('Pracownia Raglanu'), findsOneWidget);
     expect(find.text('Nazwa i zarządzanie wzorem'), findsOneWidget);
-    expect(find.text('Gotowe projekty startowe'), findsOneWidget);
+    expect(find.text('Gotowe projekty startowe'), findsNothing);
     expect(find.text('Podsumowanie przeliczenia'), findsOneWidget);
     expect(find.text('7/7 OK'), findsOneWidget);
 
@@ -59,7 +59,7 @@ void main() {
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.text('Pracownia Raglanu'), findsOneWidget);
     expect(find.text('Nazwa i zarządzanie wzorem'), findsOneWidget);
-    expect(find.text('Gotowe projekty startowe'), findsOneWidget);
+    expect(find.text('Gotowe projekty startowe'), findsNothing);
 
     // Open Patterns List on mobile (unauthenticated state)
     await tester.tap(find.byKey(const Key('appbar_patterns_list_btn')));
@@ -125,7 +125,7 @@ void main() {
     await tester.tap(
       find.descendant(
         of: find.byType(AlertDialog),
-        matching: find.text('Czapka raglanowa'),
+        matching: find.text('Czapka'),
       ),
     );
     await tester.pump(const Duration(milliseconds: 100));

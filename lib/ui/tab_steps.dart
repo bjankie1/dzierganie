@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/raglan_models.dart';
@@ -52,6 +54,7 @@ class _TabStepsViewState extends State<TabStepsView> {
 
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _targetRowKey = GlobalKey();
+  final GlobalKey _sliverListKey = GlobalKey();
   int _handledFocusToken = 0;
   int? _targetRowNumber;
   String _targetSection = 'body';
@@ -108,6 +111,8 @@ class _TabStepsViewState extends State<TabStepsView> {
     required int token,
     required int attempt,
     required int jumps,
+    double? minBoundOffset,
+    double? maxBoundOffset,
   }) {
     if (!mounted || token != _handledFocusToken) return;
     if (!_scrollController.hasClients) {
@@ -118,6 +123,8 @@ class _TabStepsViewState extends State<TabStepsView> {
             token: token,
             attempt: attempt + 1,
             jumps: jumps,
+            minBoundOffset: minBoundOffset,
+            maxBoundOffset: maxBoundOffset,
           );
         });
       }
@@ -137,23 +144,90 @@ class _TabStepsViewState extends State<TabStepsView> {
       );
       return;
     }
-    if (jumps >= 6) return;
+    if (jumps >= 18) return;
+
     // Leniwy SliverList.builder nie buduje elementów poza ekranem (Pitfall 6).
-    final baseOffset = 260.0 + targetIdx * 165.0;
-    final offsetDelta = jumps == 0
-        ? 0.0
-        : (jumps.isOdd ? 1 : -1) * ((jumps + 1) ~/ 2) * 330.0;
-    final nextOffset = (baseOffset + offsetDelta).clamp(
-      0.0,
-      pos.maxScrollExtent,
-    );
-    _scrollController.jumpTo(nextOffset);
+    // Mierzymy faktyczną wysokość i numery aktualnie zamontowanych kart,
+    // dzięki czemu skok działa niezależnie od realnej wysokości opisu rzędu.
+    int? minRow;
+    int? maxRow;
+    var builtCount = 0;
+    var totalHeight = 0.0;
+    final listCtx = _sliverListKey.currentContext;
+    void inspect(Element el) {
+      final w = el.widget;
+      int? num;
+      if (_targetSection == 'body' && w is _BodyRowCard) {
+        num = w.row.rowNumber;
+      } else if (_targetSection == 'sleeves' && w is _SleeveRowCard) {
+        num = w.row.rowNumber;
+      }
+      if (num != null) {
+        minRow = minRow == null ? num : math.min(minRow!, num);
+        maxRow = maxRow == null ? num : math.max(maxRow!, num);
+        final ro = el.renderObject;
+        if (ro is RenderBox && ro.hasSize) {
+          totalHeight += ro.size.height;
+          builtCount++;
+        }
+        return;
+      }
+      el.visitChildElements(inspect);
+    }
+
+    if (listCtx is Element) {
+      listCtx.visitChildElements(inspect);
+    }
+
+    final cur = pos.pixels;
+    var nextMin = minBoundOffset;
+    var nextMax = maxBoundOffset;
+    double nextOffset;
+
+    final targetNum = _targetRowNumber;
+    if (targetNum != null && minRow != null && maxRow != null) {
+      final localAvgH = builtCount > 0 ? totalHeight / builtCount : 400.0;
+      if (maxRow! < targetNum) {
+        nextMin = math.max(nextMin ?? 0.0, cur);
+        final est = cur + math.max(pos.viewportDimension * 0.85, (targetNum - maxRow!) * localAvgH);
+        nextOffset = nextMax != null
+            ? (est > nextMin && est < nextMax ? est : (nextMin + nextMax) / 2.0)
+            : est;
+      } else if (minRow! > targetNum) {
+        nextMax = math.min(nextMax ?? pos.maxScrollExtent, cur);
+        final est = cur - math.max(pos.viewportDimension * 0.85, (minRow! - targetNum) * localAvgH);
+        nextOffset = nextMin != null
+            ? (est > nextMin && est < nextMax ? est : (nextMin + nextMax) / 2.0)
+            : est;
+      } else {
+        // Przedział obejmuje szukany numer, lecz brak jeszcze kontekstu klucza.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _performAutoScroll(
+            targetIdx,
+            token: token,
+            attempt: attempt,
+            jumps: jumps + 1,
+            minBoundOffset: nextMin,
+            maxBoundOffset: nextMax,
+          );
+        });
+        return;
+      }
+    } else {
+      nextOffset = 260.0 + targetIdx * 400.0;
+    }
+
+    final clamped = nextOffset.clamp(0.0, pos.maxScrollExtent);
+    if ((clamped - cur).abs() < 1.0) return;
+    _scrollController.jumpTo(clamped);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _performAutoScroll(
         targetIdx,
         token: token,
         attempt: attempt,
         jumps: jumps + 1,
+        minBoundOffset: nextMin,
+        maxBoundOffset: nextMax,
       );
     });
   }
@@ -478,6 +552,7 @@ class _TabStepsViewState extends State<TabStepsView> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                 sliver: SliverList.builder(
+                  key: _sliverListKey,
                   itemCount: itemCount,
                   itemBuilder: (context, idx) {
                     if (showBody) {
