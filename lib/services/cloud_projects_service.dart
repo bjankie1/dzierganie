@@ -99,7 +99,9 @@ class CloudProjectsService {
   String _boundedTitle(String title) {
     final t = title.trim();
     if (t.isEmpty) return 'Projekt raglanowy';
-    return t.length > 120 ? t.substring(0, 120) : t;
+    return t.length > kMaxPatternTitleLength
+        ? t.substring(0, kMaxPatternTitleLength)
+        : t;
   }
 
   Future<List<SavedCloudProject>> listProjects() async {
@@ -209,6 +211,8 @@ class CloudProjectsService {
 
     try {
       final ref = db.collection('knitting_projects').doc(docId);
+      // Sekwencyjność zapisów na nowym dokumencie zapewnia kolejka po stronie
+      // StudioShell._flushCloudSave() (ochrona niezmienności createdAt w firestore.rules).
       final existing = await ref.get();
       if (existing.exists) {
         await ref.update({
@@ -235,6 +239,13 @@ class CloudProjectsService {
         });
       }
       return null;
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') {
+        return 'Nie można zapisać wzoru. Sprawdź, czy nazwa nie przekracza limitu długości '
+            '(szczególnie przy polskich znakach), skróć ją lub skontaktuj się z administratorem '
+            '($kAdminEmailLower).';
+      }
+      return 'Nie udało się zapisać wzoru. Sprawdź połączenie z internetem i spróbuj ponownie.';
     } catch (e) {
       return 'Nie udało się zapisać projektu: $e';
     }
@@ -265,6 +276,12 @@ class CloudProjectsService {
           .doc(_docId(user.uid, projectId))
           .delete();
       return null;
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') {
+        return 'Nie można usunąć wzoru. Sprawdź uprawnienia konta lub skontaktuj się '
+            'z administratorem ($kAdminEmailLower).';
+      }
+      return 'Nie udało się usunąć wzoru. Sprawdź połączenie z internetem i spróbuj ponownie.';
     } catch (e) {
       return 'Nie udało się usunąć projektu: $e';
     }
