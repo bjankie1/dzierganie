@@ -1,0 +1,59 @@
+{
+  "mode": "interactive",
+  "granularity": "standard",
+  "model_profile": "balanced",
+  "project_code": "PRAG",
+  "project": {
+    "projectName": "pracownia_raglanu",
+    "displayName": "Pracownia Raglanu 3D",
+    "firebaseProjectId": "pracownia-raglanu-4827",
+    "hostingTarget": "firebase_hosting",
+    "platform": "flutter_web_pwa",
+    "language": "pl"
+  },
+  "planning": {
+    "commit_docs": true,
+    "search_gitignored": false,
+    "sub_repos": []
+  },
+  "workflow": {
+    "research": true,
+    "plan_check": true,
+    "verifier": true,
+    "auto_advance": false,
+    "discuss_mode": "discuss",
+    "skip_discuss": false,
+    "research_before_questions": false,
+    "nyquist_validation": true,
+    "ui_phase": true,
+    "ui_safety_gate": true,
+    "ui_review": true,
+    "code_review": true,
+    "security_enforcement": true,
+    "security_asvs_level": 1,
+    "security_block_on": "high",
+    "use_worktrees": false
+  },
+  "gates": {
+    "execute_next_plan": true,
+    "confirm_transition": true,
+    "confirm_milestone_scope": true
+  },
+  "parallelization": {
+    "enabled": true,
+    "plan_level": true,
+    "task_level": false,
+    "skip_checkpoints": false,
+    "max_concurrent_agents": 3,
+    "min_plans_for_parallel": 2
+  },
+  "git": {
+    "branching_strategy": "none",
+    "create_tag": true,
+    "repo_tagging": "single"
+  },
+  "hooks": {
+    "context_warnings": true,
+    "workflow_guard": true
+  }
+}

@@ -1,0 +1,263 @@
+rules_version = '2';
+
+// ===============================================================
+// Pracownia Raglanu 3D — Cloud Firestore Security Rules
+// Project: pracownia-raglanu-4827
+// ===============================================================
+//
+// Assumed Data Model & Security Assumptions
+// ===============================================================
+//
+// Authentication & Authorization:
+//   - All reads and writes require Firebase Authentication with a verified
+//     email address (request.auth.token.email_verified == true).
+//   - Admin authority derives exclusively from the verified token email
+//     matching 'bartosz.jankiewicz@gmail.com' (case-insensitive via lower()).
+//     It is NEVER read from Firestore document fields such as `role`.
+//   - Authorized users are either the admin or verified accounts that have an
+//     existing document at /allowed_users/{currentEmail()}.
+//   - Client list queries on `knitting_projects` MUST filter by
+//     `.where('ownerId', isEqualTo: user.uid)`.
+//
+// Collection: allowed_users
+// Document ID: {emailId} — lowercased valid email (5..128 chars)
+//   Regex: ^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$
+// Fields (strict schema — exact 6 keys required on create and update):
+//   - email: string (required, immutable, 5..128 chars, == emailId)
+//   - displayName: string (required, 0..100 chars)
+//   - role: string (required, 'admin' ONLY for 'bartosz.jankiewicz@gmail.com',
+//       'member' for all other emails; Firestore admin authority still derives
+//       exclusively from the verified Auth token email)
+//   - addedBy: string (required, 5..128 chars, == currentEmail() on write)
+//   - createdAt: timestamp (required, immutable, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time on create and update)
+//
+// Collection: knitting_projects
+// Document ID: {projectId} — UID-namespaced `${uid}_${safeId}` (1..200 chars)
+//   Regex: ^[a-zA-Z0-9_\-]+$ and strictly prefixed with `${request.auth.uid}_`
+//   (prevents cross-user ID collisions and allows pre-flight `ref.get()` on
+//   non-existent own documents without introducing a cross-user existence oracle)
+// Fields (strict schema — exact 10 keys required on create and update):
+//   - ownerId: string (required, immutable, 1..128 chars, == request.auth.uid)
+//   - ownerEmail: string (required, immutable, 5..128 chars, == currentEmail())
+//   - titlePl: string (required, 1..120 chars, non-whitespace after trim)
+//   - garmentType: string (required, enum ['cardigan', 'pullover', 'hat'])
+//   - configJson: string (required, 2..16384 chars)
+//   - completedBodyRowsJson: string (required, 2..4096 chars)
+//   - completedSleeveRowsJson: string (required, 2..4096 chars)
+//   - notes: string (required, 0..2000 chars)
+//   - createdAt: timestamp (required, immutable, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time on create and update)
+//
+// Note: No subcollections are permitted under either collection; all unmatched
+// paths fall through to default deny.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
+             request.auth.token.email.size() >= 5 &&
+             request.auth.token.email.size() <= 128 &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true;
+    }
+
+    function currentEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidEmailId(emailId) {
+      return emailId is string &&
+             emailId.size() >= 5 &&
+             emailId.size() <= 128 &&
+             emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isValidProjectId(projectId) {
+      return projectId is string &&
+             projectId.size() >= 1 &&
+             projectId.size() <= 200 &&
+             projectId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwnProjectId(projectId) {
+      return isSignedIn() &&
+             request.auth.uid is string &&
+             request.auth.uid.size() > 0 &&
+             request.auth.uid.size() <= 128 &&
+             isValidProjectId(projectId) &&
+             projectId.size() > request.auth.uid.size() + 1 &&
+             projectId[0:request.auth.uid.size() + 1] == request.auth.uid + '_';
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+             val.size() >= minLen &&
+             val.size() <= maxLen;
+    }
+
+    function hasExactKeys(data, keys) {
+      return data.keys().hasAll(keys) &&
+             data.keys().hasOnly(keys);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isAdmin() {
+      return hasVerifiedEmail() &&
+             currentEmail() == 'bartosz.jankiewicz@gmail.com';
+    }
+
+    function isAuthorized() {
+      return isAdmin() ||
+             (hasVerifiedEmail() &&
+              isValidEmailId(currentEmail()) &&
+              exists(/databases/$(database)/documents/allowed_users/$(currentEmail())));
+    }
+
+    // ===============================================================
+    // Domain Validators (invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidAllowedUser(data, emailId) {
+      let allowedKeys = [
+        'email',
+        'displayName',
+        'role',
+        'addedBy',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasExactKeys(data, allowedKeys) &&
+             isValidString(data.email, 5, 128) &&
+             data.email == emailId &&
+             isValidString(data.displayName, 0, 100) &&
+             data.role is string &&
+             data.role in ['member', 'admin'] &&
+             data.role == (emailId == 'bartosz.jankiewicz@gmail.com' ? 'admin' : 'member') &&
+             isValidString(data.addedBy, 5, 128) &&
+             data.addedBy == currentEmail() &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidKnittingProject(data) {
+      let allowedKeys = [
+        'ownerId',
+        'ownerEmail',
+        'titlePl',
+        'garmentType',
+        'configJson',
+        'completedBodyRowsJson',
+        'completedSleeveRowsJson',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasExactKeys(data, allowedKeys) &&
+             isValidString(data.ownerId, 1, 128) &&
+             isValidString(data.ownerEmail, 5, 128) &&
+             isValidEmailId(data.ownerEmail) &&
+             isValidString(data.titlePl, 1, 120) &&
+             data.titlePl.trim().size() >= 1 &&
+             data.garmentType is string &&
+             data.garmentType in ['cardigan', 'pullover', 'hat'] &&
+             isValidString(data.configJson, 2, 16384) &&
+             isValidString(data.completedBodyRowsJson, 2, 4096) &&
+             isValidString(data.completedSleeveRowsJson, 2, 4096) &&
+             isValidString(data.notes, 0, 2000) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Allowlist: users can fetch ONLY their own entry (to check access status);
+    // listing and all mutations are restricted strictly to the verified admin.
+    match /allowed_users/{emailId} {
+      allow get: if isAdmin() ||
+                    (hasVerifiedEmail() &&
+                     isValidEmailId(emailId) &&
+                     currentEmail() == emailId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidEmailId(emailId) &&
+                       isValidAllowedUser(request.resource.data, emailId) &&
+                       request.resource.data.createdAt == request.time &&
+                       request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+                       isValidEmailId(emailId) &&
+                       isValidAllowedUser(request.resource.data, emailId) &&
+                       areImmutableFieldsUnchanged(['email', 'createdAt']) &&
+                       request.resource.data.email == resource.data.email &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin() &&
+                       isValidEmailId(emailId);
+    }
+
+    // Knitting projects: strictly isolated per owner among authorized users,
+    // with document IDs namespaced as `${request.auth.uid}_${safeId}`.
+    // Even the admin cannot read, modify, or delete another user's projects.
+    match /knitting_projects/{projectId} {
+      allow get: if isAuthorized() &&
+                    isOwnProjectId(projectId) &&
+                    (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list: if isAuthorized() &&
+                     resource.data.ownerId == request.auth.uid;
+
+      allow create: if isAuthorized() &&
+                       isOwnProjectId(projectId) &&
+                       isValidKnittingProject(request.resource.data) &&
+                       request.resource.data.ownerId == request.auth.uid &&
+                       request.resource.data.ownerEmail == currentEmail() &&
+                       request.resource.data.createdAt == request.time &&
+                       request.resource.data.updatedAt == request.time;
+
+      allow update: if isAuthorized() &&
+                       isOwnProjectId(projectId) &&
+                       resource.data.ownerId == request.auth.uid &&
+                       isValidKnittingProject(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['ownerId', 'ownerEmail', 'createdAt']) &&
+                       request.resource.data.ownerId == resource.data.ownerId &&
+                       request.resource.data.ownerEmail == resource.data.ownerEmail &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAuthorized() &&
+                       isOwnProjectId(projectId) &&
+                       (resource == null || resource.data.ownerId == request.auth.uid);
+    }
+
+    // ===============================================================
+    // Default Deny Fallback
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

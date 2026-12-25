@@ -1,0 +1,704 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../engine/raglan_models.dart';
+import 'studio_theme.dart';
+
+class TabStepsView extends StatefulWidget {
+  const TabStepsView({
+    super.key,
+    required this.pattern,
+    required this.completedBodyRows,
+    required this.completedSleeveRows,
+    required this.onToggleBodyRow,
+    required this.onToggleSleeveRow,
+    required this.onShowRowIn3D,
+    required this.onVerifyRow,
+    required this.onResetProgress,
+    required this.onOpenPatternsList,
+    this.canSyncCloud = false,
+    this.isSavingCloud = false,
+  });
+
+  final CompiledPattern pattern;
+  final Set<int> completedBodyRows;
+  final Set<int> completedSleeveRows;
+  final ValueChanged<int> onToggleBodyRow;
+  final ValueChanged<int> onToggleSleeveRow;
+  final ValueChanged<int> onShowRowIn3D;
+  final ValueChanged<int> onVerifyRow;
+  final VoidCallback onResetProgress;
+  final VoidCallback onOpenPatternsList;
+  final bool canSyncCloud;
+  final bool isSavingCloud;
+
+  @override
+  State<TabStepsView> createState() => _TabStepsViewState();
+}
+
+class _TabStepsViewState extends State<TabStepsView> {
+  String _section = 'body'; // body | sleeves
+  String _phaseFilter = 'all';
+  bool _hideDone = false;
+
+  void _jumpToNext() {
+    if (_section == 'body') {
+      final next = widget.pattern.rows
+          .where((r) => !widget.completedBodyRows.contains(r.rowNumber))
+          .firstOrNull;
+      if (next != null) {
+        widget.onShowRowIn3D(next.rowNumber);
+      }
+    } else {
+      final next = widget.pattern.sleeveRows
+          .where((r) => !widget.completedSleeveRows.contains(r.rowNumber))
+          .firstOrNull;
+      if (next != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Następne okrążenie rękawa: ${next.rowNumber} (${next.phaseLabelPl})',
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isHat = widget.pattern.config.garmentType == GarmentType.hat;
+    final hasSleeves = !isHat && widget.pattern.sleeveRows.isNotEmpty;
+    final showBody = _section == 'body' || !hasSleeves;
+
+    final bodyTotal = widget.pattern.rows.length;
+    final sleeveTotal = widget.pattern.sleeveRows.length;
+    final total = showBody ? bodyTotal : sleeveTotal;
+    final doneCount = showBody
+        ? widget.pattern.rows
+              .where((r) => widget.completedBodyRows.contains(r.rowNumber))
+              .length
+        : widget.pattern.sleeveRows
+              .where((r) => widget.completedSleeveRows.contains(r.rowNumber))
+              .length;
+    final pct = total > 0 ? doneCount / total : 0.0;
+
+    final phases = <String, String>{};
+    if (showBody) {
+      for (final r in widget.pattern.rows) {
+        phases.putIfAbsent(r.phase, () => r.phaseLabelPl);
+      }
+    } else {
+      for (final r in widget.pattern.sleeveRows) {
+        phases.putIfAbsent(r.phase, () => r.phaseLabelPl);
+      }
+    }
+    if (_phaseFilter != 'all' && !phases.containsKey(_phaseFilter)) {
+      _phaseFilter = 'all';
+    }
+
+    final filteredBody = showBody
+        ? widget.pattern.rows.where((r) {
+            if (_phaseFilter != 'all' && r.phase != _phaseFilter) return false;
+            if (_hideDone && widget.completedBodyRows.contains(r.rowNumber)) {
+              return false;
+            }
+            return true;
+          }).toList()
+        : const <CompiledRow>[];
+
+    final filteredSleeves = !showBody
+        ? widget.pattern.sleeveRows.where((r) {
+            if (_phaseFilter != 'all' && r.phase != _phaseFilter) return false;
+            if (_hideDone && widget.completedSleeveRows.contains(r.rowNumber)) {
+              return false;
+            }
+            return true;
+          }).toList()
+        : const <SleeveRow>[];
+
+    final itemCount = showBody ? filteredBody.length : filteredSleeves.length;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1080),
+        child: CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              sliver: SliverToBoxAdapter(
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          alignment: WrapAlignment.spaceBetween,
+                          children: [
+                            if (hasSleeves)
+                              SegmentedButton<String>(
+                                segments: [
+                                  ButtonSegment(
+                                    value: 'body',
+                                    label: Text('Karczek i korpus ($bodyTotal)'),
+                                  ),
+                                  ButtonSegment(
+                                    value: 'sleeves',
+                                    label: Text('Rękawy ($sleeveTotal)'),
+                                  ),
+                                ],
+                                selected: {showBody ? 'body' : 'sleeves'},
+                                onSelectionChanged: (s) {
+                                  setState(() {
+                                    _section = s.first;
+                                    _phaseFilter = 'all';
+                                  });
+                                },
+                              )
+                            else
+                              Text(
+                                'Instrukcja krok po kroku ($bodyTotal okr.)',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                FilledButton.tonalIcon(
+                                  onPressed: _jumpToNext,
+                                  icon: const Icon(Icons.play_arrow, size: 18),
+                                  label: const Text('Następny rząd'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: widget.onOpenPatternsList,
+                                  icon: const Icon(
+                                    Icons.view_list_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Lista wzorów'),
+                                ),
+                                IconButton(
+                                  tooltip: 'Wyzeruj postęp',
+                                  onPressed: widget.onResetProgress,
+                                  icon: const Icon(Icons.restart_alt),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: LinearProgressIndicator(
+                                  value: pct,
+                                  minHeight: 8,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              '$doneCount / $total (${(pct * 100).round()}%)',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            ChoiceChip(
+                              label: const Text('Wszystkie fazy'),
+                              selected: _phaseFilter == 'all',
+                              onSelected: (_) =>
+                                  setState(() => _phaseFilter = 'all'),
+                            ),
+                            for (final entry in phases.entries)
+                              ChoiceChip(
+                                label: Text(entry.value),
+                                selected: _phaseFilter == entry.key,
+                                onSelected: (_) =>
+                                    setState(() => _phaseFilter = entry.key),
+                              ),
+                            FilterChip(
+                              label: const Text('Ukryj ukończone'),
+                              selected: _hideDone,
+                              onSelected: (v) => setState(() => _hideDone = v),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'W pełni rozwinięty opis po polsku — bez skrótów z mnożnikami. Ważne przypomnienia pojawiają się zawsze na górze danego rzędu.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Icon(
+                              widget.isSavingCloud
+                                  ? Icons.sync
+                                  : (widget.canSyncCloud
+                                        ? Icons.cloud_done_outlined
+                                        : Icons.info_outline),
+                              size: 14,
+                              color: widget.canSyncCloud
+                                  ? StudioColors.teal
+                                  : theme.colorScheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                widget.isSavingCloud
+                                    ? 'Zapisywanie zmian...'
+                                    : (widget.canSyncCloud
+                                          ? 'Postęp zapisywany automatycznie w bazie'
+                                          : 'Tryb bez logowania — postęp nie zapisuje się w bazie'),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: widget.canSyncCloud
+                                      ? StudioColors.teal
+                                      : theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (itemCount == 0)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'Wszystkie rzędy w tym filtrze są ukończone.',
+                    ),
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                sliver: SliverList.builder(
+                  itemCount: itemCount,
+                  itemBuilder: (context, idx) {
+                    if (showBody) {
+                      final r = filteredBody[idx];
+                      final done = widget.completedBodyRows.contains(
+                        r.rowNumber,
+                      );
+                      return _BodyRowCard(
+                        row: r,
+                        done: done,
+                        onToggle: () => widget.onToggleBodyRow(r.rowNumber),
+                        onShow3D: () => widget.onShowRowIn3D(r.rowNumber),
+                        onVerify: () => widget.onVerifyRow(r.rowNumber),
+                      );
+                    }
+                    final r = filteredSleeves[idx];
+                    final done = widget.completedSleeveRows.contains(
+                      r.rowNumber,
+                    );
+                    return _SleeveRowCard(
+                      row: r,
+                      done: done,
+                      onToggle: () => widget.onToggleSleeveRow(r.rowNumber),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BodyRowCard extends StatelessWidget {
+  const _BodyRowCard({
+    required this.row,
+    required this.done,
+    required this.onToggle,
+    required this.onShow3D,
+    required this.onVerify,
+  });
+
+  final CompiledRow row;
+  final bool done;
+  final VoidCallback onToggle;
+  final VoidCallback onShow3D;
+  final VoidCallback onVerify;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final sideColor = row.side == 'PS'
+        ? StudioColors.teal
+        : (row.side == 'LS' ? StudioColors.slate : StudioColors.sage);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Card(
+        color: done
+            ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4)
+            : null,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onToggle,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (row.alerts.isNotEmpty) ...[
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final a in row.alerts) _AlertChip(alert: a),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: Checkbox(
+                        value: done,
+                        onChanged: (_) => onToggle(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                row.side == 'OKR'
+                                    ? 'Okrążenie ${row.rowNumber}'
+                                    : 'Rząd ${row.rowNumber}',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  decoration: done
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                              ),
+                              _Pill(row.side, sideColor),
+                              _Pill(
+                                row.phaseLabelPl,
+                                theme.colorScheme.onSurfaceVariant,
+                                outlined: true,
+                              ),
+                              _Pill(
+                                '${row.totalStitches} o.${row.deltaStitches > 0 ? ' (+${row.deltaStitches})' : (row.deltaStitches < 0 ? ' (${row.deltaStitches})' : '')}',
+                                row.deltaStitches != 0
+                                    ? StudioColors.terracotta
+                                    : StudioColors.sage,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          for (final line in row.instructionsPl)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: _HighlightedInstructionText(
+                                text: line,
+                                dimmed: done,
+                              ),
+                            ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                'Wysokość: przód ${fmtDec(row.cumulativeFrontCm)} cm · tył ${fmtDec(row.cumulativeBackCm)} cm',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                onPressed: onShow3D,
+                                icon: const Icon(
+                                  Icons.view_in_ar_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text('Pokaż w 3D'),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                onPressed: onVerify,
+                                icon: const Icon(
+                                  Icons.fact_check_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text('Sprawdź oczka'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SleeveRowCard extends StatelessWidget {
+  const _SleeveRowCard({
+    required this.row,
+    required this.done,
+    required this.onToggle,
+  });
+
+  final SleeveRow row;
+  final bool done;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Card(
+        color: done
+            ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4)
+            : null,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onToggle,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (row.alerts.isNotEmpty) ...[
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final a in row.alerts) _AlertChip(alert: a),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: Checkbox(value: done, onChanged: (_) => onToggle()),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                'Okrążenie rękawa ${row.rowNumber}',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  decoration: done
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                              ),
+                              _Pill(row.phaseLabelPl, StudioColors.slate, outlined: true),
+                              _Pill(
+                                '${row.totalStitches} o.${row.deltaStitches != 0 ? ' (${row.deltaStitches > 0 ? '+' : ''}${row.deltaStitches})' : ''}',
+                                row.deltaStitches != 0
+                                    ? StudioColors.terracotta
+                                    : StudioColors.sage,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          for (final line in row.instructionsPl)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: _HighlightedInstructionText(
+                                text: line,
+                                dimmed: done,
+                              ),
+                            ),
+                          Text(
+                            'Długość od pachy: ${fmtDec(row.cumulativeCm)} cm',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AlertChip extends StatelessWidget {
+  const _AlertChip({required this.alert});
+  final RowAlert alert;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = alertStyleFor(alert.type);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: style.color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: style.color.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(style.icon, size: 14, color: style.color),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              alert.labelPl,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: style.color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill(this.text, this.color, {this.outlined = false});
+  final String text;
+  final Color color;
+  final bool outlined;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: outlined ? Colors.transparent : color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: outlined ? 0.38 : 0.25)),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class _HighlightedInstructionText extends StatelessWidget {
+  const _HighlightedInstructionText({
+    required this.text,
+    required this.dimmed,
+  });
+  final String text;
+  final bool dimmed;
+
+  static final _tokenRe = RegExp(r'\b(M1R|M1L|P1|P2|M[1-8]|DS|GSR)\b');
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final baseStyle = theme.textTheme.bodyMedium!.copyWith(
+      height: 1.4,
+      color: dimmed
+          ? theme.colorScheme.onSurfaceVariant
+          : theme.colorScheme.onSurface,
+    );
+
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final m in _tokenRe.allMatches(text)) {
+      if (m.start > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, m.start)));
+      }
+      final tok = m.group(0)!;
+      final tokCol = (tok == 'M1R' || tok == 'M1L')
+          ? StudioColors.terracotta
+          : (tok == 'DS' || tok == 'GSR')
+          ? StudioColors.amber
+          : StudioColors.teal;
+      spans.add(
+        TextSpan(
+          text: tok,
+          style: baseStyle.copyWith(
+            fontWeight: FontWeight.w800,
+            color: dimmed ? theme.colorScheme.onSurfaceVariant : tokCol,
+            backgroundColor: dimmed
+                ? null
+                : tokCol.withValues(alpha: 0.12),
+          ),
+        ),
+      );
+      cursor = m.end;
+    }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor)));
+    }
+    return SelectableText.rich(TextSpan(style: baseStyle, children: spans));
+  }
+}
