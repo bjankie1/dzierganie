@@ -21,16 +21,23 @@ class StudioShell extends StatefulWidget {
     super.key,
     required this.isDark,
     required this.onToggleTheme,
+    this.authService,
+    this.cloudService,
+    this.geminiService,
   });
 
   final bool isDark;
   final VoidCallback onToggleTheme;
+  final AuthAllowlistService? authService;
+  final CloudProjectsService? cloudService;
+  final GeminiKnittingService? geminiService;
 
   @override
   State<StudioShell> createState() => _StudioShellState();
 }
 
 class _StudioShellState extends State<StudioShell> {
+  late final bool _ownsAuthService;
   late final AuthAllowlistService _authService;
   late final CloudProjectsService _cloudService;
   late final GeminiKnittingService _geminiService;
@@ -38,7 +45,6 @@ class _StudioShellState extends State<StudioShell> {
   int _tabIndex = 0;
   bool _showingPatternsList = false;
 
-  String _activePresetId = 'wife_turquoise_cardigan';
   late String _activeProjectId;
   late RaglanConfig _config;
   late CompiledPattern _pattern;
@@ -54,58 +60,138 @@ class _StudioShellState extends State<StudioShell> {
   List<SavedCloudProject> _cloudProjects = const [];
   bool _isLoadingProjects = false;
   bool _isSavingCloud = false;
-  bool _isCurrentPersistedInCloud = false;
   bool _hasUnsavedGuestEdits = false;
   String? _projectsErrorPl;
   String? _bootstrappedUid;
+  String? _lastSignedInUid;
+  int _sessionEpoch = 0;
+  int _stepsFocusToken = 0;
+  bool _isProgressDialogOpen = false;
 
   Timer? _autoSaveTimer;
-  SharedPreferences? _prefs;
+  Future<void>? _activeSaveFuture;
+  bool _pendingSaveAfterCurrent = false;
+  bool _pendingShowError = false;
+  late final Future<SharedPreferences?> _prefsFuture;
+
+  bool get _hasStartedProgress =>
+      _completedBodyRows.isNotEmpty || _completedSleeveRows.isNotEmpty;
 
   @override
   void initState() {
     super.initState();
-    _authService = AuthAllowlistService()..addListener(_onAuthChanged);
-    _cloudService = CloudProjectsService(authService: _authService);
-    _geminiService = GeminiKnittingService(authService: _authService);
+    _ownsAuthService = widget.authService == null;
+    _authService = (widget.authService ?? AuthAllowlistService())
+      ..addListener(_onAuthChanged);
+    _cloudService =
+        widget.cloudService ?? CloudProjectsService(authService: _authService);
+    _geminiService =
+        widget.geminiService ?? GeminiKnittingService(authService: _authService);
 
     _activeProjectId = CloudProjectsService.generatePatternId();
     _config = builtInPresets['wife_turquoise_cardigan']!;
     _pattern = RaglanEngine.calculatePattern(_config);
-    _initPrefs();
+    _prefsFuture = _loadPrefs();
+
+    final initialUser = _authService.state.user;
+    if (initialUser != null) {
+      _lastSignedInUid = initialUser.uid;
+      if (_authService.state.isAuthorized) {
+        _bootstrappedUid = initialUser.uid;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _bootstrappedUid == initialUser.uid) {
+            unawaited(_bootstrapUserPatterns(initialUser.uid));
+          }
+        });
+      }
+    }
   }
 
-  Future<void> _initPrefs() async {
+  Future<SharedPreferences?> _loadPrefs() async {
     try {
-      _prefs = await SharedPreferences.getInstance();
+      return await SharedPreferences.getInstance();
     } catch (_) {
-      // Safe fallback in environments without storage.
+      return null;
     }
   }
 
   String _lastProjectPrefKey(String uid) => 'pracownia_last_project_$uid';
 
-  void _rememberLastProjectForUser(String uid, String docId) {
-    _prefs?.setString(_lastProjectPrefKey(uid), docId);
+  Future<void> _rememberLastProjectForUser(String uid, String docId) async {
+    if (!_cloudService.canSync || _authService.state.user?.uid != uid) {
+      return;
+    }
+    final prefs = await _prefsFuture;
+    if (prefs == null) return;
+    await prefs.setString(_lastProjectPrefKey(uid), docId);
+  }
+
+  void _resetSessionToGuestStarter() {
+    _autoSaveTimer?.cancel();
+    _pendingSaveAfterCurrent = false;
+    _pendingShowError = false;
+    _bootstrappedUid = null;
+    _lastSignedInUid = null;
+    final starter = builtInPresets['wife_turquoise_cardigan']!;
+    final compiled = RaglanEngine.calculatePattern(starter);
+    setState(() {
+      _cloudProjects = const [];
+      _isLoadingProjects = false;
+      _isSavingCloud = false;
+      _projectsErrorPl = null;
+      _hasUnsavedGuestEdits = false;
+      _activeNotes = '';
+      _simulateKomin = false;
+      _completedBodyRows = {};
+      _completedSleeveRows = {};
+      _stepsFocusToken = 0;
+      _tabIndex = 0;
+      _showingPatternsList = false;
+      _vizActiveRow = 0;
+      _activeProjectId = CloudProjectsService.generatePatternId();
+      _config = starter;
+      _pattern = compiled;
+      _verifyRowNumber = compiled.rows.any((r) => r.rowNumber == 27)
+          ? 27
+          : (compiled.rows.isNotEmpty ? compiled.rows.first.rowNumber : 1);
+      _sessionEpoch++;
+    });
+  }
+
+  Future<void> _handleSignOut() async {
+    if (_cloudService.canSync && (_autoSaveTimer?.isActive ?? false)) {
+      await _flushCloudSave(showSnackOnError: false);
+    }
+    await _authService.signOut();
+    if (mounted && !_authService.state.isSignedIn && _lastSignedInUid != null) {
+      _resetSessionToGuestStarter();
+    }
   }
 
   void _onAuthChanged() {
     if (!mounted) return;
     final auth = _authService.state;
+    final user = auth.user;
     if (!auth.isSignedIn) {
-      _autoSaveTimer?.cancel();
-      _bootstrappedUid = null;
-      setState(() {
-        _cloudProjects = const [];
-        _isLoadingProjects = false;
-        _isSavingCloud = false;
-        _isCurrentPersistedInCloud = false;
-        _projectsErrorPl = null;
-      });
+      if (_lastSignedInUid != null) {
+        _resetSessionToGuestStarter();
+      } else {
+        _autoSaveTimer?.cancel();
+        _bootstrappedUid = null;
+        setState(() {
+          _cloudProjects = const [];
+          _isLoadingProjects = false;
+          _isSavingCloud = false;
+          _projectsErrorPl = null;
+        });
+      }
       return;
     }
 
-    final user = auth.user;
+    if (user != null) {
+      _lastSignedInUid = user.uid;
+    }
+
     if (auth.isAuthorized && user != null && user.uid != _bootstrappedUid) {
       _bootstrappedUid = user.uid;
       unawaited(_bootstrapUserPatterns(user.uid));
@@ -115,49 +201,72 @@ class _StudioShellState extends State<StudioShell> {
     setState(() {});
   }
 
+  void _openTargetProject(SavedCloudProject target, {required String uid}) {
+    final hasProgress = target.completedRowsCount > 0;
+    _applyLoadedProject(target, rememberUid: uid);
+    setState(() {
+      _showingPatternsList = false;
+      _tabIndex = hasProgress ? 2 : 0;
+      _stepsFocusToken = hasProgress ? _stepsFocusToken + 1 : 0;
+    });
+  }
+
   Future<void> _bootstrapUserPatterns(String uid) async {
     setState(() {
       _isLoadingProjects = true;
       _projectsErrorPl = null;
     });
     try {
-      if (_hasUnsavedGuestEdits) {
-        _hasUnsavedGuestEdits = false;
-        await _flushCloudSave(showSnackOnError: true);
-        await _refreshCloudProjects(showLoader: false);
-        if (mounted) {
-          setState(() => _isLoadingProjects = false);
-        }
-        return;
-      }
-
+      final prefs = await _prefsFuture;
       final list = await _cloudService.listProjects();
       if (!mounted || _bootstrappedUid != uid) return;
 
-      if (list.isNotEmpty) {
-        final lastId = _prefs?.getString(_lastProjectPrefKey(uid));
-        final target =
-            list.where((p) => p.projectId == lastId).firstOrNull ?? list.first;
-        _applyLoadedProject(target, rememberUid: uid);
-        setState(() {
-          _cloudProjects = list;
-          _isLoadingProjects = false;
-          _showingPatternsList = false;
-        });
-      } else {
-        await _flushCloudSave(showSnackOnError: false);
-        final refreshed = await _cloudService.listProjects();
+      setState(() {
+        _cloudProjects = list;
+        _isLoadingProjects = false;
+      });
+
+      if (list.isEmpty) {
+        await _flushCloudSave(showSnackOnError: true);
+        await _refreshCloudProjects(showLoader: false);
         if (!mounted || _bootstrappedUid != uid) return;
         setState(() {
-          _cloudProjects = refreshed;
-          _isLoadingProjects = false;
+          _showingPatternsList = false;
+          _tabIndex = 0;
+          _stepsFocusToken = 0;
         });
+        return;
+      }
+
+      final lastId = prefs?.getString(_lastProjectPrefKey(uid));
+      final target =
+          list.where((p) => p.projectId == lastId).firstOrNull ?? list.first;
+
+      if (_hasUnsavedGuestEdits) {
+        final choice = await showGuestDraftOnSignInDialog(
+          context,
+          draftTitle: _config.titlePl,
+          lastAccountTitle: target.titlePl,
+        );
+        if (!mounted || _bootstrappedUid != uid) return;
+        if (choice == GuestDraftChoice.saveAsNew) {
+          await _flushCloudSave(showSnackOnError: true);
+          await _refreshCloudProjects(showLoader: false);
+          if (!mounted || _bootstrappedUid != uid) return;
+          setState(() => _showingPatternsList = false);
+        } else {
+          _hasUnsavedGuestEdits = false;
+          _openTargetProject(target, uid: uid);
+        }
+      } else {
+        _openTargetProject(target, uid: uid);
       }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isLoadingProjects = false;
-        _projectsErrorPl = 'Nie udało się pobrać listy wzorów: $e';
+        _projectsErrorPl =
+            'Nie udało się pobrać listy wzorów: $e. Odśwież listę lub sprawdź połączenie.';
       });
     }
   }
@@ -166,14 +275,12 @@ class _StudioShellState extends State<StudioShell> {
     final compiled = RaglanEngine.calculatePattern(proj.config);
     setState(() {
       _activeProjectId = proj.projectId;
-      _activePresetId = proj.config.id;
       _config = proj.config;
       _activeNotes = proj.notes;
       _simulateKomin = proj.config.unIncreasedNeckRows > 6;
       _pattern = compiled;
       _completedBodyRows = Set.from(proj.completedBodyRows);
       _completedSleeveRows = Set.from(proj.completedSleeveRows);
-      _isCurrentPersistedInCloud = true;
       _hasUnsavedGuestEdits = false;
       final maxRow = compiled.rows.isNotEmpty ? compiled.rows.last.rowNumber : 1;
       if (_vizActiveRow > maxRow) _vizActiveRow = 0;
@@ -182,7 +289,7 @@ class _StudioShellState extends State<StudioShell> {
           : (compiled.rows.isNotEmpty ? compiled.rows.first.rowNumber : 1);
     });
     if (rememberUid != null) {
-      _rememberLastProjectForUser(rememberUid, proj.projectId);
+      unawaited(_rememberLastProjectForUser(rememberUid, proj.projectId));
     }
   }
 
@@ -197,18 +304,16 @@ class _StudioShellState extends State<StudioShell> {
     try {
       final list = await _cloudService.listProjects();
       if (!mounted) return;
-      final activeDocId = _cloudService.docIdForCurrentUser(_activeProjectId);
       setState(() {
         _cloudProjects = list;
         _isLoadingProjects = false;
-        _isCurrentPersistedInCloud =
-            activeDocId != null && list.any((p) => p.projectId == activeDocId);
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isLoadingProjects = false;
-        _projectsErrorPl = 'Nie udało się odświeżyć listy wzorów: $e';
+        _projectsErrorPl =
+            'Nie udało się odświeżyć listy wzorów: $e. Sprawdź połączenie z internetem i kliknij „Odśwież listę”.';
       });
     }
   }
@@ -227,81 +332,159 @@ class _StudioShellState extends State<StudioShell> {
   Future<void> _flushCloudSave({bool showSnackOnError = false}) async {
     _autoSaveTimer?.cancel();
     if (!_cloudService.canSync) return;
-    final user = _authService.state.user;
-    if (user == null) return;
-
-    if (mounted) {
-      setState(() => _isSavingCloud = true);
+    if (_activeSaveFuture != null) {
+      _pendingSaveAfterCurrent = true;
+      _pendingShowError = _pendingShowError || showSnackOnError;
+      await _activeSaveFuture;
+      return;
     }
-    final projectId = _activeProjectId;
-    final err = await _cloudService.saveProject(
-      projectId: projectId,
-      config: _config,
-      completedBodyRows: _completedBodyRows,
-      completedSleeveRows: _completedSleeveRows,
-      notes: _activeNotes,
-    );
-    if (!mounted) return;
-    if (err == null) {
-      final docId = _cloudService.docIdForCurrentUser(projectId);
-      if (docId != null) {
-        _rememberLastProjectForUser(user.uid, docId);
-      }
-      setState(() {
-        _isSavingCloud = false;
-        _isCurrentPersistedInCloud = true;
-        _hasUnsavedGuestEdits = false;
-      });
-    } else {
-      setState(() => _isSavingCloud = false);
-      if (showSnackOnError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(err)),
+
+    final completer = Completer<void>();
+    _activeSaveFuture = completer.future;
+    var currentShowError = showSnackOnError;
+    try {
+      while (true) {
+        _pendingSaveAfterCurrent = false;
+        _pendingShowError = false;
+        final startedUid = _authService.state.user?.uid;
+        final startedProjectId = _activeProjectId;
+        if (!_cloudService.canSync || startedUid == null) break;
+
+        if (mounted) {
+          setState(() => _isSavingCloud = true);
+        }
+        final err = await _cloudService.saveProject(
+          projectId: startedProjectId,
+          config: _config,
+          completedBodyRows: _completedBodyRows,
+          completedSleeveRows: _completedSleeveRows,
+          notes: _activeNotes,
         );
+        if (!mounted) break;
+        final stillSameSession = _authService.state.user?.uid == startedUid &&
+            _activeProjectId == startedProjectId;
+        if (err == null) {
+          if (stillSameSession) {
+            final docId = _cloudService.docIdForCurrentUser(startedProjectId);
+            if (docId != null) {
+              unawaited(_rememberLastProjectForUser(startedUid, docId));
+            }
+            _hasUnsavedGuestEdits = false;
+          }
+        } else if (currentShowError && stillSameSession) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(err)),
+          );
+        }
+        if (!_pendingSaveAfterCurrent) break;
+        currentShowError = _pendingShowError;
       }
+    } finally {
+      _activeSaveFuture = null;
+      _pendingSaveAfterCurrent = false;
+      _pendingShowError = false;
+      if (mounted) {
+        setState(() => _isSavingCloud = false);
+      }
+      completer.complete();
     }
   }
 
-  void _recompute(
+  Future<String?> _requestConfigChange(
     RaglanConfig next, {
     bool? simKomin,
     bool scheduleSave = true,
-  }) {
+  }) async {
     final komin = simKomin ?? _simulateKomin;
     final effective = komin && next.garmentType != GarmentType.hat
         ? next.copyWith(unIncreasedNeckRows: 16)
         : next.copyWith(unIncreasedNeckRows: 0);
+
+    final needsDialog = _hasStartedProgress &&
+        _config.hasStructuralDifferenceFrom(effective);
+
+    if (!needsDialog) {
+      final compiled = RaglanEngine.calculatePattern(effective);
+      setState(() {
+        _config = effective;
+        _simulateKomin = komin;
+        _pattern = compiled;
+        final maxRow = compiled.rows.isNotEmpty
+            ? compiled.rows.last.rowNumber
+            : 1;
+        if (_vizActiveRow > maxRow) _vizActiveRow = 0;
+        if (_verifyRowNumber > maxRow) _verifyRowNumber = maxRow;
+      });
+      if (scheduleSave) {
+        _scheduleAutoSave(delay: const Duration(milliseconds: 800));
+      }
+      return 'Zastosowano zmianę parametrów wzoru.';
+    }
+
+    if (_isProgressDialogOpen) return null;
+    _isProgressDialogOpen = true;
+    final ProgressConflictChoice? choice;
+    try {
+      choice = await showProgressConflictDialog(
+        context,
+        completedRowsCount:
+            _completedBodyRows.length + _completedSleeveRows.length,
+      );
+    } finally {
+      _isProgressDialogOpen = false;
+    }
+    if (!mounted ||
+        choice == null ||
+        choice == ProgressConflictChoice.cancel) {
+      return null;
+    }
+
+    if (choice == ProgressConflictChoice.copyAndApply) {
+      if (_cloudService.canSync && (_autoSaveTimer?.isActive ?? false)) {
+        await _flushCloudSave(showSnackOnError: false);
+      }
+      if (!mounted) return null;
+      final copyTitle = buildBoundedCopyTitle(_config.titlePl);
+      final newConfig = effective.copyWith(titlePl: copyTitle);
+      final newId = CloudProjectsService.generatePatternId();
+      final compiled = RaglanEngine.calculatePattern(newConfig);
+      setState(() {
+        _activeProjectId = newId;
+        _config = newConfig;
+        _simulateKomin = komin;
+        _pattern = compiled;
+        _completedBodyRows = {};
+        _completedSleeveRows = {};
+        _stepsFocusToken = 0;
+        _vizActiveRow = 0;
+        _verifyRowNumber = compiled.rows.any((r) => r.rowNumber == 27)
+            ? 27
+            : (compiled.rows.isNotEmpty ? compiled.rows.first.rowNumber : 1);
+      });
+      if (_cloudService.canSync) {
+        await _flushCloudSave(showSnackOnError: true);
+      } else if (!_authService.state.isSignedIn) {
+        _hasUnsavedGuestEdits = true;
+      }
+      return 'Utworzono kopię „$copyTitle” i nałożono zmianę.';
+    }
+
+    final compiled = RaglanEngine.calculatePattern(effective);
     setState(() {
       _config = effective;
       _simulateKomin = komin;
-      _pattern = RaglanEngine.calculatePattern(effective);
-      final maxRow = _pattern.rows.isNotEmpty
-          ? _pattern.rows.last.rowNumber
-          : 1;
+      _pattern = compiled;
+      _completedBodyRows = {};
+      _completedSleeveRows = {};
+      _stepsFocusToken = 0;
+      final maxRow = compiled.rows.isNotEmpty ? compiled.rows.last.rowNumber : 1;
       if (_vizActiveRow > maxRow) _vizActiveRow = 0;
       if (_verifyRowNumber > maxRow) _verifyRowNumber = maxRow;
     });
     if (scheduleSave) {
       _scheduleAutoSave(delay: const Duration(milliseconds: 800));
     }
-  }
-
-  void _selectPreset(String id) {
-    final preset = builtInPresets[id];
-    if (preset == null) return;
-    final isDefaultTitle = builtInPresets.values.any(
-      (p) => p.titlePl.trim() == _config.titlePl.trim(),
-    );
-    final nextConfig = isDefaultTitle
-        ? preset
-        : preset.copyWith(titlePl: _config.titlePl);
-    _activePresetId = id;
-    _recompute(nextConfig, simKomin: false);
-    if (_pattern.rows.any((r) => r.rowNumber == 27)) {
-      _verifyRowNumber = 27;
-    } else if (_pattern.rows.isNotEmpty) {
-      _verifyRowNumber = _pattern.rows.first.rowNumber;
-    }
+    return 'Zastosowano zmianę i wyzerowano postęp rzędów.';
   }
 
   void _toggleBodyRow(int rowNum) {
@@ -326,6 +509,7 @@ class _StudioShellState extends State<StudioShell> {
     setState(() {
       _completedBodyRows = {};
       _completedSleeveRows = {};
+      _stepsFocusToken = 0;
     });
     _scheduleAutoSave(delay: const Duration(milliseconds: 350));
   }
@@ -351,11 +535,23 @@ class _StudioShellState extends State<StudioShell> {
     if (_cloudService.canSync && (_autoSaveTimer?.isActive ?? false)) {
       await _flushCloudSave(showSnackOnError: false);
     }
+    if (!mounted) return;
 
-    final base = res.templateId == 'duplicate_current'
-        ? _config
-        : (builtInPresets[res.templateId] ??
-              builtInPresets['wife_turquoise_cardigan']!);
+    final base = switch (res.choice) {
+      NewPatternChoice.cardigan => createNeutralConfigForType(
+        GarmentType.cardigan,
+        titlePl: res.titlePl,
+      ),
+      NewPatternChoice.pullover => createNeutralConfigForType(
+        GarmentType.pullover,
+        titlePl: res.titlePl,
+      ),
+      NewPatternChoice.hat => createNeutralConfigForType(
+        GarmentType.hat,
+        titlePl: res.titlePl,
+      ),
+      NewPatternChoice.copyCurrent => _config,
+    };
     final newConfig = base.copyWith(
       titlePl: res.titlePl,
       unIncreasedNeckRows: 0,
@@ -365,18 +561,17 @@ class _StudioShellState extends State<StudioShell> {
 
     setState(() {
       _activeProjectId = newId;
-      _activePresetId = base.id;
       _config = newConfig;
       _activeNotes = '';
       _simulateKomin = false;
       _pattern = compiled;
       _completedBodyRows = {};
       _completedSleeveRows = {};
+      _stepsFocusToken = 0;
       _vizActiveRow = 0;
       _verifyRowNumber = compiled.rows.any((r) => r.rowNumber == 27)
           ? 27
           : (compiled.rows.isNotEmpty ? compiled.rows.first.rowNumber : 1);
-      _isCurrentPersistedInCloud = false;
       _showingPatternsList = false;
       _tabIndex = 0;
     });
@@ -394,10 +589,17 @@ class _StudioShellState extends State<StudioShell> {
       await _flushCloudSave(showSnackOnError: false);
     }
     if (!mounted) return;
-    _applyLoadedProject(proj, rememberUid: _authService.state.user?.uid);
+    final uid = _authService.state.user?.uid;
+    if (uid != null) {
+      _openTargetProject(proj, uid: uid);
+      return;
+    }
+    final hasProgress = proj.completedRowsCount > 0;
+    _applyLoadedProject(proj);
     setState(() {
       _showingPatternsList = false;
-      _tabIndex = 0;
+      _tabIndex = hasProgress ? 2 : 0;
+      _stepsFocusToken = hasProgress ? _stepsFocusToken + 1 : 0;
     });
   }
 
@@ -431,14 +633,23 @@ class _StudioShellState extends State<StudioShell> {
     if (_cloudService.canSync && (_autoSaveTimer?.isActive ?? false)) {
       await _flushCloudSave(showSnackOnError: false);
     }
-    final copyBase = '${proj.titlePl} (kopia)';
-    final copyTitle = copyBase.length > 120
-        ? copyBase.substring(0, 120)
-        : copyBase;
+    if (!mounted) return;
+    // Przekazuj surowy proj.titlePl — showCopyPatternNameDialog samo wywołuje
+    // buildBoundedCopyTitle dokładnie raz (bez podwójnego sufiksu).
+    final copyTitle = await showCopyPatternNameDialog(
+      context,
+      initialTitle: proj.titlePl,
+    );
+    if (copyTitle == null || !mounted) return;
+
     final newId = CloudProjectsService.generatePatternId();
+    final copyConfig = proj.config.copyWith(
+      titlePl: copyTitle,
+      unIncreasedNeckRows: 0,
+    );
     final err = await _cloudService.saveProject(
       projectId: newId,
-      config: proj.config.copyWith(titlePl: copyTitle),
+      config: copyConfig,
       completedBodyRows: const {},
       completedSleeveRows: const {},
       notes: proj.notes,
@@ -449,11 +660,39 @@ class _StudioShellState extends State<StudioShell> {
       return;
     }
     await _refreshCloudProjects(showLoader: false);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Utworzono kopię: „$copyTitle”')),
-      );
-    }
+    if (!mounted) return;
+
+    final uid = _authService.state.user?.uid;
+    final newDocId = _cloudService.docIdForCurrentUser(newId) ?? newId;
+    final existingCopy = _cloudProjects
+        .where((p) => p.projectId == newDocId)
+        .firstOrNull;
+    final compiled = RaglanEngine.calculatePattern(copyConfig);
+    final loadedCopy = existingCopy ??
+        SavedCloudProject(
+          projectId: newDocId,
+          ownerId: uid ?? proj.ownerId,
+          ownerEmail: _authService.state.emailLower ?? proj.ownerEmail,
+          titlePl: copyTitle,
+          garmentType: copyConfig.garmentType,
+          config: copyConfig,
+          completedBodyRows: const {},
+          completedSleeveRows: const {},
+          notes: proj.notes,
+          totalBodyCount: compiled.rows.length,
+          totalSleeveCount: copyConfig.garmentType == GarmentType.hat
+              ? 0
+              : compiled.sleeveRows.length,
+        );
+    _applyLoadedProject(loadedCopy, rememberUid: uid);
+    setState(() {
+      _stepsFocusToken = 0;
+      _showingPatternsList = false;
+      _tabIndex = 0;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Utworzono i otwarto kopię: „$copyTitle”')),
+    );
   }
 
   Future<void> _deleteCloudPattern(SavedCloudProject proj) async {
@@ -463,6 +702,18 @@ class _StudioShellState extends State<StudioShell> {
     );
     if (!confirmed || !mounted) return;
 
+    final activeDocId = _cloudService.docIdForCurrentUser(_activeProjectId);
+    if (proj.projectId == activeDocId) {
+      _autoSaveTimer?.cancel();
+      _pendingSaveAfterCurrent = false;
+      _pendingShowError = false;
+      final inFlight = _activeSaveFuture;
+      if (inFlight != null) {
+        await inFlight;
+      }
+      if (!mounted) return;
+    }
+
     final err = await _cloudService.deleteProject(proj.projectId);
     if (!mounted) return;
     if (err != null) {
@@ -470,7 +721,7 @@ class _StudioShellState extends State<StudioShell> {
       return;
     }
     await _refreshCloudProjects(showLoader: false);
-    final activeDocId = _cloudService.docIdForCurrentUser(_activeProjectId);
+    if (!mounted) return;
     if (proj.projectId == activeDocId) {
       if (_cloudProjects.isNotEmpty) {
         _applyLoadedProject(
@@ -479,29 +730,41 @@ class _StudioShellState extends State<StudioShell> {
         );
       } else {
         final starter = builtInPresets['wife_turquoise_cardigan']!;
+        final compiled = RaglanEngine.calculatePattern(starter);
         setState(() {
           _activeProjectId = CloudProjectsService.generatePatternId();
-          _activePresetId = starter.id;
           _config = starter;
           _activeNotes = '';
           _simulateKomin = false;
-          _pattern = RaglanEngine.calculatePattern(starter);
+          _pattern = compiled;
           _completedBodyRows = {};
           _completedSleeveRows = {};
-          _isCurrentPersistedInCloud = false;
+          _stepsFocusToken = 0;
+          _vizActiveRow = 0;
+          _verifyRowNumber = compiled.rows.any((r) => r.rowNumber == 27)
+              ? 27
+              : (compiled.rows.isNotEmpty ? compiled.rows.first.rowNumber : 1);
         });
       }
     }
   }
 
-  Future<void> _saveCurrentDraftToCloud() async {
-    await _flushCloudSave(showSnackOnError: true);
-    await _refreshCloudProjects(showLoader: false);
+  Future<String?> _handleApplyAiPatch(
+    Map<String, dynamic> patch,
+    String summary,
+  ) async {
+    final merged = _config.mergePatch(patch);
+    final outcome = await _requestConfigChange(merged);
+    if (outcome == null) return null;
+    final message = outcome == 'Zastosowano zmianę parametrów wzoru.'
+        ? 'Zastosowano odczyt: $summary'
+        : outcome;
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Zapisano wzór: „${_config.titlePl}”')),
+        SnackBar(content: Text(message)),
       );
     }
+    return message;
   }
 
   void _openAdminAllowlist() {
@@ -511,9 +774,10 @@ class _StudioShellState extends State<StudioShell> {
   @override
   void dispose() {
     _autoSaveTimer?.cancel();
-    _authService
-      ..removeListener(_onAuthChanged)
-      ..dispose();
+    _authService.removeListener(_onAuthChanged);
+    if (_ownsAuthService) {
+      _authService.dispose();
+    }
     super.dispose();
   }
 
@@ -529,18 +793,20 @@ class _StudioShellState extends State<StudioShell> {
       index: _tabIndex,
       children: [
         TabSetupView(
-          activePresetId: _activePresetId,
+          authState: auth,
           config: _config,
           pattern: _pattern,
           simulateKomin: _simulateKomin,
+          hasStartedProgress: _hasStartedProgress,
           canSyncCloud: _cloudService.canSync,
           isSavingCloud: _isSavingCloud,
-          isPersistedInCloud: _isCurrentPersistedInCloud,
-          onSelectPreset: _selectPreset,
-          onConfigChanged: (next) => _recompute(next),
-          onToggleKomin: (v) => _recompute(_config, simKomin: v),
+          onConfigChanged: (next) => unawaited(_requestConfigChange(next)),
+          onToggleKomin: (v) =>
+              unawaited(_requestConfigChange(_config, simKomin: v)),
           onCreateNewPattern: _createNewPattern,
           onOpenPatternsList: _openPatternsList,
+          onRecheckAccess: _authService.recheckAccess,
+          onSignOut: _handleSignOut,
           onRequestSignIn: auth.cloudConfigured && !auth.isSignedIn
               ? _authService.signInWithGoogle
               : null,
@@ -551,13 +817,16 @@ class _StudioShellState extends State<StudioShell> {
           pattern: _pattern,
           activeRowNumber: _vizActiveRow,
           onActiveRowChanged: (r) => setState(() => _vizActiveRow = r),
-          onSwitchRaglanLineStyle: (style) =>
-              _recompute(_config.copyWith(raglanLineStyle: style)),
+          onSwitchRaglanLineStyle: (style) => unawaited(
+            _requestConfigChange(_config.copyWith(raglanLineStyle: style)),
+          ),
         ),
         TabStepsView(
+          key: ValueKey('steps_${_sessionEpoch}_$_activeProjectId'),
           pattern: _pattern,
           completedBodyRows: _completedBodyRows,
           completedSleeveRows: _completedSleeveRows,
+          authState: auth,
           onToggleBodyRow: _toggleBodyRow,
           onToggleSleeveRow: _toggleSleeveRow,
           onShowRowIn3D: (r) => setState(() {
@@ -570,23 +839,23 @@ class _StudioShellState extends State<StudioShell> {
           }),
           onResetProgress: _resetProgress,
           onOpenPatternsList: _openPatternsList,
+          onRecheckAccess: _authService.recheckAccess,
+          onSignOut: _handleSignOut,
+          openFocusToken: _stepsFocusToken,
           canSyncCloud: _cloudService.canSync,
           isSavingCloud: _isSavingCloud,
         ),
         TabVerifierAssistantView(
+          key: ValueKey('verifier_${_sessionEpoch}_$_activeProjectId'),
+          activeProjectId: _activeProjectId,
           pattern: _pattern,
           verifyRowNumber: _verifyRowNumber,
           onVerifyRowChanged: (r) => setState(() => _verifyRowNumber = r),
           authService: _authService,
           geminiService: _geminiService,
-          onApplyAiPatch: (patch, summary) {
-            final merged = _config.mergePatch(patch);
-            _recompute(merged);
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Zastosowano odczyt: $summary')),
-            );
-          },
+          onApplyAiPatch: _handleApplyAiPatch,
           onOpenAdminAllowlist: _openAdminAllowlist,
+          onSignOut: _handleSignOut,
         ),
       ],
     );
@@ -614,16 +883,14 @@ class _StudioShellState extends State<StudioShell> {
       authState: auth,
       projects: _cloudProjects,
       activeDocId: activeDocId,
-      currentUnsavedTitle: _config.titlePl,
-      isCurrentPersistedInCloud: _isCurrentPersistedInCloud,
       isLoading: _isLoadingProjects,
       errorPl: _projectsErrorPl,
       onSignIn: _authService.signInWithGoogle,
+      onSignOut: _handleSignOut,
       onRecheckAccess: _authService.recheckAccess,
       onBackToActivePattern: () => setState(() => _showingPatternsList = false),
       onRefresh: () => _refreshCloudProjects(showLoader: true),
       onCreateNewPattern: _createNewPattern,
-      onSaveCurrentDraft: _saveCurrentDraftToCloud,
       onOpenProject: _openCloudPattern,
       onRenameProject: _renameCloudPattern,
       onDuplicateProject: _duplicateCloudPattern,
@@ -675,6 +942,7 @@ class _StudioShellState extends State<StudioShell> {
           if (isCompactBar)
             IconButton(
               key: const Key('appbar_patterns_list_btn'),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               tooltip: _showingPatternsList
                   ? 'Wróć do wzoru'
                   : 'Lista wzorów',
@@ -739,7 +1007,7 @@ class _StudioShellState extends State<StudioShell> {
                         ),
                       ),
                       onSelected: (v) {
-                        if (v == 'logout') _authService.signOut();
+                        if (v == 'logout') unawaited(_handleSignOut());
                         if (v == 'admin') _openAdminAllowlist();
                       },
                       itemBuilder: (ctx) => [
