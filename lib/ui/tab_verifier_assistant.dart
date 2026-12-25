@@ -7,11 +7,13 @@ import '../engine/raglan_engine.dart';
 import '../engine/raglan_models.dart';
 import '../services/auth_allowlist_service.dart';
 import '../services/gemini_knitting_service.dart';
+import 'access_denied_panel.dart';
 import 'studio_theme.dart';
 
 class TabVerifierAssistantView extends StatefulWidget {
   const TabVerifierAssistantView({
     super.key,
+    required this.activeProjectId,
     required this.pattern,
     required this.verifyRowNumber,
     required this.onVerifyRowChanged,
@@ -19,15 +21,22 @@ class TabVerifierAssistantView extends StatefulWidget {
     required this.geminiService,
     required this.onApplyAiPatch,
     required this.onOpenAdminAllowlist,
+    required this.onSignOut,
+    this.photoPickerOverride,
   });
 
+  final String activeProjectId;
   final CompiledPattern pattern;
   final int verifyRowNumber;
   final ValueChanged<int> onVerifyRowChanged;
   final AuthAllowlistService authService;
   final GeminiKnittingService geminiService;
-  final void Function(Map<String, dynamic> patch, String summaryPl) onApplyAiPatch;
+  final Future<String?> Function(Map<String, dynamic> patch, String summaryPl)
+      onApplyAiPatch;
   final VoidCallback onOpenAdminAllowlist;
+  final VoidCallback onSignOut;
+  final Future<({Uint8List bytes, String name, String mimeType})?> Function()?
+      photoPickerOverride;
 
   @override
   State<TabVerifierAssistantView> createState() =>
@@ -56,7 +65,7 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
   void didUpdateWidget(covariant TabVerifierAssistantView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.verifyRowNumber != widget.verifyRowNumber ||
-        oldWidget.pattern.config.id != widget.pattern.config.id) {
+        oldWidget.activeProjectId != widget.activeProjectId) {
       _syncRowCtrl();
       _actualSections.clear();
     }
@@ -114,22 +123,36 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
 
   Future<void> _pickAndAnalyzePhoto() async {
     try {
-      final file = await FilePicker.pickFile(
-        type: FileType.image,
-        dialogTitle: 'Wybierz zdjęcie wzoru, etykiety włóczki lub swetra',
-      );
-      if (file == null) return;
-      final bytes = await file.readAsBytes();
-      final ext = (file.extension ?? 'jpg').toLowerCase();
-      final mime = ext == 'png'
-          ? 'image/png'
-          : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
+      final Uint8List bytes;
+      final String fileName;
+      final String mime;
+      final override = widget.photoPickerOverride;
+      if (override != null) {
+        final picked = await override();
+        if (picked == null) return;
+        bytes = picked.bytes;
+        fileName = picked.name;
+        mime = picked.mimeType;
+      } else {
+        final file = await FilePicker.pickFile(
+          type: FileType.image,
+          dialogTitle: 'Wybierz zdjęcie wzoru, etykiety włóczki lub swetra',
+        );
+        if (file == null) return;
+        bytes = await file.readAsBytes();
+        fileName = file.name;
+        final ext = (file.extension ?? 'jpg').toLowerCase();
+        mime = ext == 'png'
+            ? 'image/png'
+            : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
+      }
+      if (!mounted) return;
 
       setState(() {
         _pendingImageBytes = bytes;
-        _pendingImageName = file.name;
+        _pendingImageName = fileName;
         _analyzingImage = true;
-        _aiNotice = 'Analizuję zdjęcie „${file.name}”...';
+        _aiNotice = 'Analizuję zdjęcie „$fileName”...';
       });
 
       final res = await widget.geminiService.extractConfigFromImage(
@@ -145,14 +168,22 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
         });
         return;
       }
+      setState(() => _analyzingImage = false);
+      final outcome = await widget.onApplyAiPatch(res.patch, res.summaryPl);
+      if (!mounted) return;
+      if (outcome == null) {
+        setState(() {
+          _aiNotice = 'Anulowano zastosowanie odczytu ze zdjęcia.';
+        });
+        return;
+      }
       setState(() {
-        _analyzingImage = false;
-        _aiNotice = 'Odczytano i zastosowano parametry: ${res.summaryPl}';
+        _aiNotice = outcome;
         _chatHistory.add(
           KnittingChatMessage(
             isUser: true,
             text: 'Przeanalizuj zdjęcie i przelicz wzór.',
-            attachmentName: file.name,
+            attachmentName: fileName,
           ),
         );
         _chatHistory.add(
@@ -163,7 +194,6 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
           ),
         );
       });
-      widget.onApplyAiPatch(res.patch, res.summaryPl);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -533,21 +563,12 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
                 ),
               ],
             )
-          : !auth.isAuthorized
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  auth.errorPl ??
-                      'To konto czeka na akceptację administratora.',
-                  style: const TextStyle(fontSize: 13, height: 1.45),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton(
-                  onPressed: () => widget.authService.recheckAccess(),
-                  child: const Text('Sprawdź ponownie'),
-                ),
-              ],
+          : (auth.isCheckingAccess || !auth.isAuthorized)
+          ? UnauthorizedAccessPanel(
+              authState: auth,
+              onRecheckAccess: () => widget.authService.recheckAccess(),
+              onSignOut: widget.onSignOut,
+              compact: true,
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

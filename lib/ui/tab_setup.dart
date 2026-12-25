@@ -2,66 +2,44 @@ import 'package:material_ui/material_ui.dart';
 
 import '../engine/raglan_models.dart';
 import '../engine/stitch_catalog.dart';
+import '../services/auth_allowlist_service.dart';
+import 'access_denied_panel.dart';
 import 'studio_theme.dart';
-
-class _PresetMeta {
-  const _PresetMeta(this.id, this.badge, this.title, this.subtitle);
-  final String id, badge, title, subtitle;
-}
-
-const _presetMetas = [
-  _PresetMeta(
-    'wife_turquoise_cardigan',
-    'Domyślny',
-    'Kardigan Żony — Turkus + Moher',
-    'Szachownica 3×4 wg beżowego swetra: 97 o. start, GSR z dodawaniami od 1. rzędu, dziurki na plisie francuskiej.',
-  ),
-  _PresetMeta(
-    'cable_pullover',
-    'Kompensacja α_w',
-    'Sweter warkoczowy w okrążeniach',
-    'Warkocze 8-o. (α_w = 0,78): automatyczne +28% oczek na szerokość i wyliczenie cable flare.',
-  ),
-  _PresetMeta(
-    'raglan_hat',
-    'Czapka 4 kliny',
-    'Czapka raglanowa',
-    'Podwójny ściągacz 2×2, ujemny luz 7–9% i płynne zamknięcie denka do 8–12 oczek.',
-  ),
-];
 
 class TabSetupView extends StatelessWidget {
   const TabSetupView({
     super.key,
-    required this.activePresetId,
+    required this.authState,
     required this.config,
     required this.pattern,
     required this.simulateKomin,
+    required this.hasStartedProgress,
     required this.canSyncCloud,
     required this.isSavingCloud,
-    required this.isPersistedInCloud,
-    required this.onSelectPreset,
     required this.onConfigChanged,
     required this.onToggleKomin,
     required this.onCreateNewPattern,
     required this.onOpenPatternsList,
+    required this.onRecheckAccess,
+    required this.onSignOut,
     this.onRequestSignIn,
     required this.onJumpToVisualizer,
     required this.onJumpToSteps,
   });
 
-  final String activePresetId;
+  final AuthSessionState authState;
   final RaglanConfig config;
   final CompiledPattern pattern;
   final bool simulateKomin;
+  final bool hasStartedProgress;
   final bool canSyncCloud;
   final bool isSavingCloud;
-  final bool isPersistedInCloud;
-  final ValueChanged<String> onSelectPreset;
   final ValueChanged<RaglanConfig> onConfigChanged;
   final ValueChanged<bool> onToggleKomin;
   final VoidCallback onCreateNewPattern;
   final VoidCallback onOpenPatternsList;
+  final VoidCallback onRecheckAccess;
+  final VoidCallback onSignOut;
   final VoidCallback? onRequestSignIn;
   final VoidCallback onJumpToVisualizer;
   final VoidCallback onJumpToSteps;
@@ -75,8 +53,6 @@ class TabSetupView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildPatternIdentityCard(theme),
-        const SizedBox(height: 16),
-        _buildPresets(theme),
         const SizedBox(height: 16),
         _buildModeAndRaglanStyle(theme),
         const SizedBox(height: 16),
@@ -123,12 +99,14 @@ class TabSetupView extends StatelessWidget {
   }
 
   Widget _buildPatternIdentityCard(ThemeData theme) {
+    final isSignedInWithoutAccess = authState.cloudConfigured &&
+        authState.isSignedIn &&
+        (authState.isCheckingAccess || !authState.isAuthorized);
+    final isGuestOrLocal = !authState.cloudConfigured || !authState.isSignedIn;
     final statusText = isSavingCloud
         ? 'Zapisywanie zmian w bazie...'
         : (canSyncCloud
-              ? (isPersistedInCloud
-                    ? 'Wszystkie parametry i postęp zapisują się automatycznie w bazie.'
-                    : 'Wzór zostanie zapisany w bazie po pierwszej zmianie lub ręcznym kliknięciu „Lista wzorów”.')
+              ? 'Wszystkie parametry i postęp zapisują się automatycznie w bazie.'
               : 'Tryb bez logowania — możesz swobodnie tworzyć wzór, ale nic nie zapisuje się do bazy.');
 
     return SectionCard(
@@ -143,50 +121,67 @@ class TabSetupView extends StatelessWidget {
             onChanged: (val) => onConfigChanged(config.copyWith(titlePl: val)),
           ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Icon(
-                isSavingCloud
-                    ? Icons.sync
-                    : (canSyncCloud
-                          ? Icons.cloud_done_outlined
-                          : Icons.info_outline),
-                size: 16,
-                color: canSyncCloud
-                    ? StudioColors.teal
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  statusText,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: canSyncCloud
-                        ? StudioColors.teal
-                        : theme.colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
+          if (isSignedInWithoutAccess)
+            UnauthorizedAccessPanel(
+              authState: authState,
+              onRecheckAccess: onRecheckAccess,
+              onSignOut: onSignOut,
+              compact: true,
+            )
+          else
+            Row(
+              children: [
+                Icon(
+                  isSavingCloud
+                      ? Icons.sync
+                      : (canSyncCloud
+                            ? Icons.cloud_done_outlined
+                            : Icons.info_outline),
+                  size: 16,
+                  color: canSyncCloud
+                      ? StudioColors.teal
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    statusText,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: canSyncCloud
+                          ? StudioColors.teal
+                          : theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
+              ],
+            ),
+          const SizedBox(height: 16),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
               FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
                 onPressed: onCreateNewPattern,
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('+ Nowy wzór'),
               ),
               OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                ),
                 onPressed: onOpenPatternsList,
                 icon: const Icon(Icons.view_list_rounded, size: 18),
                 label: const Text('Lista wzorów'),
               ),
-              if (!canSyncCloud && onRequestSignIn != null)
+              if (isGuestOrLocal &&
+                  authState.cloudConfigured &&
+                  onRequestSignIn != null)
                 FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                  ),
                   onPressed: onRequestSignIn,
                   icon: const Icon(Icons.login, size: 18),
                   label: const Text('Zaloguj, aby zapisywać'),
@@ -194,95 +189,6 @@ class TabSetupView extends StatelessWidget {
             ],
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildPresets(ThemeData theme) {
-    return SectionCard(
-      title: 'Gotowe projekty startowe',
-      subtitle: 'Wybierz bazę — wszystkie liczby przeliczają się natychmiast',
-      icon: Icons.auto_awesome_outlined,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final cols = constraints.maxWidth >= 660 ? 3 : 1;
-          final w = cols == 1
-              ? constraints.maxWidth
-              : (constraints.maxWidth - (cols - 1) * 10) / cols;
-          return Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final meta in _presetMetas)
-                SizedBox(
-                  width: w,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => onSelectPreset(meta.id),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        color: activePresetId == meta.id
-                            ? theme.colorScheme.primary.withValues(alpha: 0.11)
-                            : theme.colorScheme.surface,
-                        border: Border.all(
-                          color: activePresetId == meta.id
-                              ? theme.colorScheme.primary
-                              : theme.dividerColor.withValues(alpha: 0.4),
-                          width: activePresetId == meta.id ? 1.8 : 1.0,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: activePresetId == meta.id
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.primary.withValues(
-                                      alpha: 0.14,
-                                    ),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              meta.badge,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                color: activePresetId == meta.id
-                                    ? theme.colorScheme.onPrimary
-                                    : theme.colorScheme.primary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            meta.title,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            meta.subtitle,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
       ),
     );
   }
@@ -394,31 +300,37 @@ class TabSetupView extends StatelessWidget {
           _NumField(
             label: 'Próbka wzoru (o./10 cm)',
             value: config.origGaugeSts,
+            deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origGaugeSts: v)),
           ),
           _NumField(
             label: 'Próbka wzoru (rz./10 cm)',
             value: config.origGaugeRows,
+            deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origGaugeRows: v)),
           ),
           _IntField(
             label: 'Oczka dekoltu wzoru',
             value: config.origNeckSts,
+            deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origNeckSts: v)),
           ),
           _IntField(
             label: 'Oczka klatki wzoru',
             value: config.origChestSts,
+            deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origChestSts: v)),
           ),
           _IntField(
             label: 'Oczka rękawa wzoru',
             value: config.origSleeveSts,
+            deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origSleeveSts: v)),
           ),
           _IntField(
             label: 'Rzędy karczka wzoru',
             value: config.origYokeRows,
+            deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origYokeRows: v)),
           ),
         ],
@@ -443,6 +355,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.gaugeSts,
                 min: 6,
                 max: 50,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) => onConfigChanged(config.copyWith(gaugeSts: v)),
               ),
               _NumField(
@@ -450,6 +363,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.gaugeRows,
                 min: 8,
                 max: 70,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) => onConfigChanged(config.copyWith(gaugeRows: v)),
               ),
               _NumField(
@@ -457,6 +371,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.needleMm,
                 min: 2,
                 max: 15,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) => onConfigChanged(config.copyWith(needleMm: v)),
               ),
               _NumField(
@@ -464,6 +379,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.ribNeedleMm,
                 min: 2,
                 max: 12,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) =>
                     onConfigChanged(config.copyWith(ribNeedleMm: v)),
               ),
@@ -528,6 +444,7 @@ class TabSetupView extends StatelessWidget {
                   value: config.motifW,
                   min: 1,
                   max: 16,
+                  deferCommit: hasStartedProgress,
                   onChanged: (v) => onConfigChanged(config.copyWith(motifW: v)),
                 ),
                 _IntField(
@@ -535,6 +452,7 @@ class TabSetupView extends StatelessWidget {
                   value: config.motifH,
                   min: 1,
                   max: 20,
+                  deferCommit: hasStartedProgress,
                   onChanged: (v) => onConfigChanged(config.copyWith(motifH: v)),
                 ),
               ],
@@ -566,6 +484,7 @@ class TabSetupView extends StatelessWidget {
                   value: config.hatHeadCircCm,
                   min: 38,
                   max: 68,
+                  deferCommit: hasStartedProgress,
                   onChanged: (v) =>
                       onConfigChanged(config.copyWith(hatHeadCircCm: v)),
                 ),
@@ -574,6 +493,7 @@ class TabSetupView extends StatelessWidget {
                   value: config.hatNegativeEasePct,
                   min: 0,
                   max: 20,
+                  deferCommit: hasStartedProgress,
                   onChanged: (v) =>
                       onConfigChanged(config.copyWith(hatNegativeEasePct: v)),
                 ),
@@ -582,6 +502,7 @@ class TabSetupView extends StatelessWidget {
                   value: config.hatHeightCm,
                   min: 14,
                   max: 32,
+                  deferCommit: hasStartedProgress,
                   onChanged: (v) =>
                       onConfigChanged(config.copyWith(hatHeightCm: v)),
                 ),
@@ -590,6 +511,7 @@ class TabSetupView extends StatelessWidget {
                   value: config.raglanStripSts,
                   min: 1,
                   max: 6,
+                  deferCommit: hasStartedProgress,
                   onChanged: (v) =>
                       onConfigChanged(config.copyWith(raglanStripSts: v)),
                 ),
@@ -622,6 +544,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.neckCircCm,
                 min: 30,
                 max: 75,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) =>
                     onConfigChanged(config.copyWith(neckCircCm: v)),
               ),
@@ -630,6 +553,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.backDropCm,
                 min: 0,
                 max: 8,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) =>
                     onConfigChanged(config.copyWith(backDropCm: v)),
               ),
@@ -638,6 +562,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.yokeDepthCm,
                 min: 10,
                 max: 36,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) =>
                     onConfigChanged(config.copyWith(yokeDepthCm: v)),
               ),
@@ -646,6 +571,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.chestCircCm,
                 min: 50,
                 max: 160,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) =>
                     onConfigChanged(config.copyWith(chestCircCm: v)),
               ),
@@ -654,6 +580,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.bicepCircCm,
                 min: 20,
                 max: 65,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) =>
                     onConfigChanged(config.copyWith(bicepCircCm: v)),
               ),
@@ -662,6 +589,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.cuffCircCm,
                 min: 14,
                 max: 40,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) =>
                     onConfigChanged(config.copyWith(cuffCircCm: v)),
               ),
@@ -670,6 +598,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.totalLengthCm,
                 min: 18,
                 max: 95,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) =>
                     onConfigChanged(config.copyWith(totalLengthCm: v)),
               ),
@@ -678,6 +607,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.ribLengthCm,
                 min: 2,
                 max: 18,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) =>
                     onConfigChanged(config.copyWith(ribLengthCm: v)),
               ),
@@ -686,6 +616,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.sleeveLengthCm,
                 min: 10,
                 max: 75,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) =>
                     onConfigChanged(config.copyWith(sleeveLengthCm: v)),
               ),
@@ -694,6 +625,7 @@ class TabSetupView extends StatelessWidget {
                 value: config.raglanStripSts,
                 min: 1,
                 max: 6,
+                deferCommit: hasStartedProgress,
                 onChanged: (v) =>
                     onConfigChanged(config.copyWith(raglanStripSts: v)),
               ),
@@ -703,6 +635,7 @@ class TabSetupView extends StatelessWidget {
                   value: config.bandSts,
                   min: 0,
                   max: 16,
+                  deferCommit: hasStartedProgress,
                   onChanged: (v) =>
                       onConfigChanged(config.copyWith(bandSts: v)),
                 ),
@@ -711,6 +644,7 @@ class TabSetupView extends StatelessWidget {
                   value: config.buttonholeStartRow,
                   min: 0,
                   max: 40,
+                  deferCommit: hasStartedProgress,
                   onChanged: (v) =>
                       onConfigChanged(config.copyWith(buttonholeStartRow: v)),
                 ),
@@ -719,6 +653,7 @@ class TabSetupView extends StatelessWidget {
                   value: config.buttonholeSpacingRows,
                   min: 0,
                   max: 40,
+                  deferCommit: hasStartedProgress,
                   onChanged: (v) => onConfigChanged(
                     config.copyWith(buttonholeSpacingRows: v),
                   ),
@@ -1201,12 +1136,14 @@ class _NumField extends StatefulWidget {
     required this.onChanged,
     this.min = 0,
     this.max = 200,
+    this.deferCommit = false,
   });
 
   final String label;
   final double value;
   final double min, max;
   final ValueChanged<double> onChanged;
+  final bool deferCommit;
 
   @override
   State<_NumField> createState() => _NumFieldState();
@@ -1215,26 +1152,55 @@ class _NumField extends StatefulWidget {
 class _NumFieldState extends State<_NumField> {
   late final TextEditingController _ctrl;
   final FocusNode _focus = FocusNode();
+  bool _suppressBlurCommit = false;
 
   @override
   void initState() {
     super.initState();
     _ctrl = TextEditingController(text: _fmt(widget.value));
+    _focus.addListener(_onFocusChange);
   }
 
   String _fmt(double v) =>
       v == v.roundToDouble() ? v.round().toString() : fmtDec(v, 1);
 
+  void _onFocusChange() {
+    if (!_focus.hasFocus) {
+      if (_suppressBlurCommit) {
+        _suppressBlurCommit = false;
+        return;
+      }
+      if (widget.deferCommit) {
+        _commitFromText();
+      }
+    }
+  }
+
+  void _commitFromText() {
+    final v = double.tryParse(_ctrl.text.trim().replaceAll(',', '.'));
+    if (v != null &&
+        v >= widget.min &&
+        v <= widget.max &&
+        (v - widget.value).abs() > 1e-6) {
+      widget.onChanged(v);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _focus.hasFocus) return;
+      _ctrl.text = _fmt(widget.value);
+    });
+  }
+
   @override
   void didUpdateWidget(covariant _NumField old) {
     super.didUpdateWidget(old);
-    if (!_focus.hasFocus && (old.value - widget.value).abs() > 1e-4) {
+    if (!_focus.hasFocus && (old.value - widget.value).abs() > 1e-6) {
       _ctrl.text = _fmt(widget.value);
     }
   }
 
   @override
   void dispose() {
+    _focus.removeListener(_onFocusChange);
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();
@@ -1247,12 +1213,21 @@ class _NumFieldState extends State<_NumField> {
       focusNode: _focus,
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       decoration: InputDecoration(labelText: widget.label),
-      onChanged: (raw) {
-        final v = double.tryParse(raw.trim().replaceAll(',', '.'));
-        if (v != null && v >= widget.min && v <= widget.max) {
-          widget.onChanged(v);
-        }
-      },
+      onChanged: widget.deferCommit
+          ? null
+          : (raw) {
+              final v = double.tryParse(raw.trim().replaceAll(',', '.'));
+              if (v != null && v >= widget.min && v <= widget.max) {
+                widget.onChanged(v);
+              }
+            },
+      onSubmitted: widget.deferCommit
+          ? (_) {
+              _suppressBlurCommit = _focus.hasFocus;
+              _focus.unfocus();
+              _commitFromText();
+            }
+          : null,
     );
   }
 }
@@ -1264,12 +1239,14 @@ class _IntField extends StatefulWidget {
     required this.onChanged,
     this.min = 0,
     this.max = 999,
+    this.deferCommit = false,
   });
 
   final String label;
   final int value;
   final int min, max;
   final ValueChanged<int> onChanged;
+  final bool deferCommit;
 
   @override
   State<_IntField> createState() => _IntFieldState();
@@ -1278,11 +1255,39 @@ class _IntField extends StatefulWidget {
 class _IntFieldState extends State<_IntField> {
   late final TextEditingController _ctrl;
   final FocusNode _focus = FocusNode();
+  bool _suppressBlurCommit = false;
 
   @override
   void initState() {
     super.initState();
     _ctrl = TextEditingController(text: widget.value.toString());
+    _focus.addListener(_onFocusChange);
+  }
+
+  void _onFocusChange() {
+    if (!_focus.hasFocus) {
+      if (_suppressBlurCommit) {
+        _suppressBlurCommit = false;
+        return;
+      }
+      if (widget.deferCommit) {
+        _commitFromText();
+      }
+    }
+  }
+
+  void _commitFromText() {
+    final v = int.tryParse(_ctrl.text.trim());
+    if (v != null &&
+        v >= widget.min &&
+        v <= widget.max &&
+        v != widget.value) {
+      widget.onChanged(v);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _focus.hasFocus) return;
+      _ctrl.text = widget.value.toString();
+    });
   }
 
   @override
@@ -1295,6 +1300,7 @@ class _IntFieldState extends State<_IntField> {
 
   @override
   void dispose() {
+    _focus.removeListener(_onFocusChange);
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();
@@ -1307,12 +1313,21 @@ class _IntFieldState extends State<_IntField> {
       focusNode: _focus,
       keyboardType: TextInputType.number,
       decoration: InputDecoration(labelText: widget.label),
-      onChanged: (raw) {
-        final v = int.tryParse(raw.trim());
-        if (v != null && v >= widget.min && v <= widget.max) {
-          widget.onChanged(v);
-        }
-      },
+      onChanged: widget.deferCommit
+          ? null
+          : (raw) {
+              final v = int.tryParse(raw.trim());
+              if (v != null && v >= widget.min && v <= widget.max) {
+                widget.onChanged(v);
+              }
+            },
+      onSubmitted: widget.deferCommit
+          ? (_) {
+              _suppressBlurCommit = _focus.hasFocus;
+              _focus.unfocus();
+              _commitFromText();
+            }
+          : null,
     );
   }
 }
@@ -1360,7 +1375,7 @@ class _PatternTitleFieldState extends State<_PatternTitleField> {
     return TextField(
       controller: _ctrl,
       focusNode: _focus,
-      maxLength: 120,
+      maxLength: kMaxPatternTitleLength,
       decoration: const InputDecoration(
         labelText: 'Nazwa wzoru',
         hintText: 'np. „Kardigan turkusowy z szachownicą”',

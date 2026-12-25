@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/raglan_models.dart';
+import '../services/auth_allowlist_service.dart';
+import 'access_denied_panel.dart';
 import 'studio_theme.dart';
 
 class TabStepsView extends StatefulWidget {
@@ -9,12 +11,16 @@ class TabStepsView extends StatefulWidget {
     required this.pattern,
     required this.completedBodyRows,
     required this.completedSleeveRows,
+    required this.authState,
     required this.onToggleBodyRow,
     required this.onToggleSleeveRow,
     required this.onShowRowIn3D,
     required this.onVerifyRow,
     required this.onResetProgress,
     required this.onOpenPatternsList,
+    required this.onRecheckAccess,
+    required this.onSignOut,
+    this.openFocusToken = 0,
     this.canSyncCloud = false,
     this.isSavingCloud = false,
   });
@@ -22,12 +28,16 @@ class TabStepsView extends StatefulWidget {
   final CompiledPattern pattern;
   final Set<int> completedBodyRows;
   final Set<int> completedSleeveRows;
+  final AuthSessionState authState;
   final ValueChanged<int> onToggleBodyRow;
   final ValueChanged<int> onToggleSleeveRow;
   final ValueChanged<int> onShowRowIn3D;
   final ValueChanged<int> onVerifyRow;
   final VoidCallback onResetProgress;
   final VoidCallback onOpenPatternsList;
+  final VoidCallback onRecheckAccess;
+  final VoidCallback onSignOut;
+  final int openFocusToken;
   final bool canSyncCloud;
   final bool isSavingCloud;
 
@@ -39,6 +49,114 @@ class _TabStepsViewState extends State<TabStepsView> {
   String _section = 'body'; // body | sleeves
   String _phaseFilter = 'all';
   bool _hideDone = false;
+
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _targetRowKey = GlobalKey();
+  int _handledFocusToken = 0;
+  int? _targetRowNumber;
+  String _targetSection = 'body';
+  bool _showAllDoneBanner = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncOpenFocus();
+  }
+
+  @override
+  void didUpdateWidget(covariant TabStepsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncOpenFocus();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _syncOpenFocus() {
+    if (widget.completedBodyRows.isEmpty &&
+        widget.completedSleeveRows.isEmpty) {
+      _showAllDoneBanner = false;
+      _targetRowNumber = null;
+      return;
+    }
+    if (widget.openFocusToken != _handledFocusToken &&
+        widget.openFocusToken > 0) {
+      _handledFocusToken = widget.openFocusToken;
+      _phaseFilter = 'all';
+      _hideDone = false;
+      final target = findFirstIncompleteTarget(
+        widget.pattern,
+        widget.completedBodyRows,
+        widget.completedSleeveRows,
+      );
+      _section = target.section;
+      _targetSection = target.section;
+      _targetRowNumber = target.rowNumber;
+      _showAllDoneBanner = target.allDone;
+      final token = _handledFocusToken;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _performAutoScroll(target.index, token: token, attempt: 0, jumps: 0);
+      });
+    }
+  }
+
+  void _performAutoScroll(
+    int targetIdx, {
+    required int token,
+    required int attempt,
+    required int jumps,
+  }) {
+    if (!mounted || token != _handledFocusToken) return;
+    if (!_scrollController.hasClients) {
+      if (attempt < 8) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _performAutoScroll(
+            targetIdx,
+            token: token,
+            attempt: attempt + 1,
+            jumps: jumps,
+          );
+        });
+      }
+      return;
+    }
+    final pos = _scrollController.position;
+    if (_showAllDoneBanner) {
+      _scrollController.jumpTo(0.0);
+      return;
+    }
+    final ctx = _targetRowKey.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.12,
+        duration: const Duration(milliseconds: 250),
+      );
+      return;
+    }
+    if (jumps >= 6) return;
+    // Leniwy SliverList.builder nie buduje elementów poza ekranem (Pitfall 6).
+    final baseOffset = 260.0 + targetIdx * 165.0;
+    final offsetDelta = jumps == 0
+        ? 0.0
+        : (jumps.isOdd ? 1 : -1) * ((jumps + 1) ~/ 2) * 330.0;
+    final nextOffset = (baseOffset + offsetDelta).clamp(
+      0.0,
+      pos.maxScrollExtent,
+    );
+    _scrollController.jumpTo(nextOffset);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _performAutoScroll(
+        targetIdx,
+        token: token,
+        attempt: attempt,
+        jumps: jumps + 1,
+      );
+    });
+  }
 
   void _jumpToNext() {
     if (_section == 'body') {
@@ -68,9 +186,16 @@ class _TabStepsViewState extends State<TabStepsView> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accentTextColor = isDark
+        ? theme.colorScheme.primary
+        : StudioColors.tealDark;
     final isHat = widget.pattern.config.garmentType == GarmentType.hat;
     final hasSleeves = !isHat && widget.pattern.sleeveRows.isNotEmpty;
     final showBody = _section == 'body' || !hasSleeves;
+    final isSignedInWithoutAccess = widget.authState.cloudConfigured &&
+        widget.authState.isSignedIn &&
+        (widget.authState.isCheckingAccess || !widget.authState.isAuthorized);
 
     final bodyTotal = widget.pattern.rows.length;
     final sleeveTotal = widget.pattern.sleeveRows.length;
@@ -124,6 +249,7 @@ class _TabStepsViewState extends State<TabStepsView> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1080),
         child: CustomScrollView(
+          controller: _scrollController,
           slivers: [
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
@@ -186,6 +312,10 @@ class _TabStepsViewState extends State<TabStepsView> {
                                 ),
                                 IconButton(
                                   tooltip: 'Wyzeruj postęp',
+                                  constraints: const BoxConstraints(
+                                    minWidth: 48,
+                                    minHeight: 48,
+                                  ),
                                   onPressed: widget.onResetProgress,
                                   icon: const Icon(Icons.restart_alt),
                                 ),
@@ -215,6 +345,44 @@ class _TabStepsViewState extends State<TabStepsView> {
                             ),
                           ],
                         ),
+                        if (_showAllDoneBanner) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: StudioColors.teal.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: StudioColors.teal.withValues(
+                                  alpha: 0.35,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.check_circle_outline,
+                                  size: 18,
+                                  color: accentTextColor,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Wszystkie rzędy tego wzoru są ukończone.',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: accentTextColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 10),
                         Wrap(
                           spacing: 6,
@@ -248,38 +416,46 @@ class _TabStepsViewState extends State<TabStepsView> {
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            Icon(
-                              widget.isSavingCloud
-                                  ? Icons.sync
-                                  : (widget.canSyncCloud
-                                        ? Icons.cloud_done_outlined
-                                        : Icons.info_outline),
-                              size: 14,
-                              color: widget.canSyncCloud
-                                  ? StudioColors.teal
-                                  : theme.colorScheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
+                        const SizedBox(height: 8),
+                        if (isSignedInWithoutAccess)
+                          UnauthorizedAccessPanel(
+                            authState: widget.authState,
+                            onRecheckAccess: widget.onRecheckAccess,
+                            onSignOut: widget.onSignOut,
+                            compact: true,
+                          )
+                        else
+                          Row(
+                            children: [
+                              Icon(
                                 widget.isSavingCloud
-                                    ? 'Zapisywanie zmian...'
+                                    ? Icons.sync
                                     : (widget.canSyncCloud
-                                          ? 'Postęp zapisywany automatycznie w bazie'
-                                          : 'Tryb bez logowania — postęp nie zapisuje się w bazie'),
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: widget.canSyncCloud
-                                      ? StudioColors.teal
-                                      : theme.colorScheme.onSurfaceVariant,
+                                          ? Icons.cloud_done_outlined
+                                          : Icons.info_outline),
+                                size: 14,
+                                color: widget.canSyncCloud
+                                    ? StudioColors.teal
+                                    : theme.colorScheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  widget.isSavingCloud
+                                      ? 'Zapisywanie zmian...'
+                                      : (widget.canSyncCloud
+                                            ? 'Postęp zapisywany automatycznie w bazie'
+                                            : 'Tryb bez logowania — postęp nie zapisuje się w bazie'),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: widget.canSyncCloud
+                                        ? StudioColors.teal
+                                        : theme.colorScheme.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
+                            ],
+                          ),
                       ],
                     ),
                   ),
@@ -309,7 +485,10 @@ class _TabStepsViewState extends State<TabStepsView> {
                       final done = widget.completedBodyRows.contains(
                         r.rowNumber,
                       );
+                      final isTarget = _targetRowNumber == r.rowNumber &&
+                          _targetSection == 'body';
                       return _BodyRowCard(
+                        key: isTarget ? _targetRowKey : null,
                         row: r,
                         done: done,
                         onToggle: () => widget.onToggleBodyRow(r.rowNumber),
@@ -321,7 +500,10 @@ class _TabStepsViewState extends State<TabStepsView> {
                     final done = widget.completedSleeveRows.contains(
                       r.rowNumber,
                     );
+                    final isTarget = _targetRowNumber == r.rowNumber &&
+                        _targetSection == 'sleeves';
                     return _SleeveRowCard(
+                      key: isTarget ? _targetRowKey : null,
                       row: r,
                       done: done,
                       onToggle: () => widget.onToggleSleeveRow(r.rowNumber),
@@ -338,6 +520,7 @@ class _TabStepsViewState extends State<TabStepsView> {
 
 class _BodyRowCard extends StatelessWidget {
   const _BodyRowCard({
+    super.key,
     required this.row,
     required this.done,
     required this.onToggle,
@@ -384,12 +567,17 @@ class _BodyRowCard extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: Checkbox(
-                        value: done,
-                        onChanged: (_) => onToggle(),
+                    Semantics(
+                      label:
+                          'Oznacz rząd ${row.rowNumber} korpusu jako ukończony',
+                      checked: done,
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Checkbox(
+                          value: done,
+                          onChanged: (_) => onToggle(),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -488,6 +676,7 @@ class _BodyRowCard extends StatelessWidget {
 
 class _SleeveRowCard extends StatelessWidget {
   const _SleeveRowCard({
+    super.key,
     required this.row,
     required this.done,
     required this.onToggle,
@@ -527,10 +716,18 @@ class _SleeveRowCard extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: Checkbox(value: done, onChanged: (_) => onToggle()),
+                    Semantics(
+                      label:
+                          'Oznacz okrążenie rękawa ${row.rowNumber} jako ukończone',
+                      checked: done,
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Checkbox(
+                          value: done,
+                          onChanged: (_) => onToggle(),
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
