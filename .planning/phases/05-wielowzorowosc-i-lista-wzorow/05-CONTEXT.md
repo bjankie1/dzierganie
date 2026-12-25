@@ -60,9 +60,14 @@ Wstępny prototyp Fazy 5 (`05-01-PLAN.md` / `05-01-SUMMARY.md`) został już wdr
 - `.planning/ROADMAP.md` — cel i kryteria sukcesu Fazy 5 oraz granice względem faz 1–4.
 - `.planning/STATE.md` — bieżący stan infrastruktury live (`pracownia-raglanu-4827`, `pracownia-raglanu-db`).
 
-### Prototyp Fazy 5 (baza do delty)
-- `.planning/phases/05-wielowzorowosc-i-lista-wzorow/05-01-PLAN.md` — zakres wdrożonego już prototypu Fazy 5.
-- `.planning/phases/05-wielowzorowosc-i-lista-wzorow/05-01-SUMMARY.md` — zrealizowane zmiany w prototypie `05-01` i wyniki weryfikacji.
+### Prototyp Fazy 5 (baza do delty — commit bazowy `8ec1912`)
+- `lib/ui/studio_shell.dart` — obecna implementacja prototypu wielowzorowości, stanu sesji, auto-save i przełączania wzorów.
+- `lib/ui/patterns_list_view.dart` — obecna implementacja ekranu **Lista wzorów** i dialogów tworzenia, zmiany nazwy oraz usuwania.
+- `lib/ui/tab_setup.dart` — obecna zakładka **Projekt** (karta nazwy wzoru, usuwana sekcja presetów i status synchronizacji).
+- `lib/ui/tab_steps.dart` — obecna zakładka **Instrukcja** (listy rzędów korpusu i rękawów).
+- `lib/services/cloud_projects_service.dart` — obecny serwis CRUD i model `SavedCloudProject` dla `knitting_projects`.
+- `lib/services/auth_allowlist_service.dart` — obecny serwis autoryzacji Google i białej listy `allowed_users`.
+- `test/widget_test.dart` — obecne testy widgetowe i formatowania daty dla prototypu Fazy 5.
 
 ### Bezpieczeństwo i domena
 - `firestore.rules` — zaudytowane reguły dostępu (5/5) dla `allowed_users/{emailLower}` i `knitting_projects/{uid}_{safeId}`; pozostają bez zmian w Fazie 5.
