@@ -4,16 +4,16 @@ milestone: v1.0
 current_phase: 05
 current_phase_name: Wielowzorowość, Lista wzorów i automatyczny zapis w bazie
 status: executing
-stopped_at: Completed 05-01-PLAN.md
-last_updated: "2026-12-25T21:48:01.183Z"
+stopped_at: Completed 05-02-PLAN.md
+last_updated: "2026-12-25T21:56:05.556Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 05 execution started
-state_head: 4a5c6f08290d4b51b4222fdfb0509b89a0410fd8
+state_head: 0481eb420de4d8aaac64f6852bcc5b99ef350011
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 3
-  completed_plans: 1
+  completed_plans: 2
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-25)
 ## Current Position
 
 Phase: 05 (Wielowzorowość, Lista wzorów i automatyczny zapis w bazie) — EXECUTING
-Plan: 2 of 3
+Plan: 3 of 3
 Status: Ready to execute
 Last activity: 2026-12-25 — Phase 05 execution started
 
@@ -61,6 +61,7 @@ Progress: [████████░░] 80%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 05 P01 | 4 min | 3 tasks | 6 files |
+| Phase 05 P02 | 6 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -72,6 +73,9 @@ Progress: [████████░░] 80%
 - [Phase 05]: 05-01: needleMm i ribNeedleMm pozostają polami strukturalnymi w hasStructuralDifferenceFrom (D-06, Open Question #1).
 - [Phase 05]: 05-01: mailto URI w UnauthorizedAccessPanel tworzone wyłącznie ze stałej kAdminEmailLower z fallbackiem Clipboard.setData (D-03, T-05-01).
 - [Phase 05]: 05-01: Zachowano wszystkie 3 wpisy builtInPresets; dodano createNeutralConfigForType dla cardigan/pullover/hat (D-04, D-09).
+- [Phase 05]: 05-02: Serializowana kolejka zapisu (_activeSaveFuture + _pendingSaveAfterCurrent) i anulowanie timera w _deleteCloudPattern chronią niezmienność createdAt i przed wskrzeszeniem usuniętego wzoru.
+- [Phase 05]: 05-02: _duplicateCloudPattern przekazuje surowy proj.titlePl do showCopyPatternNameDialog, które raz wywołuje buildBoundedCopyTitle (brak podwójnego sufiksu).
+- [Phase 05]: 05-02: Zastosowano finalny copywriting z 05-UI-SPEC.md (bez gołego Anuluj, Ukończone rzędy: {done} z {total}) i cele dotykowe 48x48px z Semantics na checkboxach.
 
 ### Pending Todos
 
@@ -83,6 +87,6 @@ Progress: [████████░░] 80%
 
 ## Session Continuity
 
-Last session: 2026-12-25T21:48:01.122Z
-Stopped at: Completed 05-01-PLAN.md
+Last session: 2026-12-25T21:56:05.495Z
+Stopped at: Completed 05-02-PLAN.md
 Resume file: None
