@@ -4,10 +4,10 @@ milestone: v1.0
 current_phase: 05
 status: completed
 stopped_at: Phase 05 complete — all phases complete
-last_updated: "2026-12-26T07:45:24.209Z"
+last_updated: "2026-12-26T08:47:16.873Z"
 last_activity: 2026-12-26
 last_activity_desc: Phase 05 complete
-state_head: 5482da3cba2e11c95b802172c23db6481d2f37d3
+state_head: 2bbd6832c5a35e7ee4043e6225dfc84078ae9453
 progress:
   total_phases: 5
   completed_phases: 4
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-12-26)
 Phase: 05 (complete)
 Plan: 3 of 3 complete
 Status: All phases complete — Milestone v1.0 ready to close
-Last activity: 2026-12-26 — Completed quick task 261226-akg: Przeniesienie odczytu parametrów ze zdjęcia z Asystenta Dziewiarskiego do widoku Projekt
+Last activity: 2026-12-26 — Completed quick task 261226-bvy: Ciągłe zaznaczanie i cofanie rzędów (2 kursory z równoległymi rękawami po podziale) oraz wieloliniowe formatowanie opisów rzędów
 
 Progress: [██████████] 100%
 
@@ -95,6 +95,7 @@ Progress: [██████████] 100%
 |---|-------------|------|--------|-----------|
 | 261226-aby | Usunięcie nadmiarowego przycisku zarządzania listą kont z karty Asystenta Dziewiarskiego w zakładce Weryfikator | 2026-12-26 | 5ea4179 | [261226-aby-usun-nadmiarowe-zarzadzanie-lista-kont-z](./quick/261226-aby-usun-nadmiarowe-zarzadzanie-lista-kont-z/) |
 | 261226-akg | Przeniesienie odczytu parametrów ze zdjęcia z Asystenta Dziewiarskiego do widoku Projekt | 2026-12-26 | 5482da3 | [261226-akg-przenies-odczyt-parametrow-ze-zdjecia-z-](./quick/261226-akg-przenies-odczyt-parametrow-ze-zdjecia-z-/) |
+| 261226-bvy | Ciągłe zaznaczanie i cofanie rzędów (2 kursory z równoległymi rękawami po podziale) oraz wieloliniowe formatowanie opisów rzędów | 2026-12-26 | 2bbd683 | [261226-bvy-ciagle-zaznaczanie-i-cofanie-rzedow-z-ro](./quick/261226-bvy-ciagle-zaznaczanie-i-cofanie-rzedow-z-ro/) |
 
 ## Session Continuity
 
