@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 const int kMaxPatternTitleLength = 120;
 
 enum GarmentType {
@@ -367,10 +365,17 @@ class RaglanConfig {
   };
 
   factory RaglanConfig.fromJson(Map<String, dynamic> j) {
-    double toD(dynamic v, double fallback) =>
-        v is num ? v.toDouble() : (double.tryParse('$v') ?? fallback);
-    int toI(dynamic v, int fallback) =>
-        v is num ? v.round() : (int.tryParse('$v') ?? fallback);
+    double toD(dynamic v, double fallback) {
+      final parsed = v is num ? v.toDouble() : double.tryParse('$v');
+      return (parsed != null && parsed.isFinite) ? parsed : fallback;
+    }
+
+    int toI(dynamic v, int fallback) {
+      if (v is int) return v;
+      if (v is num && v.isFinite) return v.round();
+      return int.tryParse('$v') ?? fallback;
+    }
+
     bool toB(dynamic v, bool fallback) => v is bool ? v : fallback;
     String toS(dynamic v, String fallback) =>
         v is String && v.isNotEmpty ? v : fallback;
@@ -434,12 +439,58 @@ class RaglanConfig {
     );
   }
 
+  static const Set<String> _validStitches = {
+    'checkerboard',
+    'stockinette',
+    'double_moss',
+    'single_moss',
+    'cables',
+    'garter',
+    'rib_1x1',
+    'rib_2x2',
+    'rib_3x2',
+  };
+
+  static const Set<String> _validRaglanStyles = {
+    'twisted',
+    'purl_framed',
+    'plain',
+  };
+
   /// Apply a partial JSON patch (e.g. from Gemini image extraction).
+  /// Rejects `id`, unknown keys, invalid enums/types, and non-finite numbers
+  /// so existing user configuration is never overwritten with defaults.
   RaglanConfig mergePatch(Map<String, dynamic> patch) {
     final current = toJson();
     for (final entry in patch.entries) {
-      if (entry.value != null && current.containsKey(entry.key)) {
-        current[entry.key] = entry.value;
+      final key = entry.key;
+      final val = entry.value;
+      if (val == null || key == 'id' || !current.containsKey(key)) continue;
+
+      final existing = current[key];
+      final valid = switch (key) {
+        'garmentType' =>
+          val is String && GarmentType.values.any((e) => e.id == val),
+        'sizingMode' =>
+          val is String && SizingMode.values.any((e) => e.id == val),
+        'raglanLineStyle' =>
+          val is String && RaglanLineStyle.values.any((e) => e.id == val),
+        'mainStitch' || 'sleeveStitch' || 'bandStitch' =>
+          val is String && _validStitches.contains(val),
+        'raglanStyle' => val is String && _validRaglanStyles.contains(val),
+        _ when existing is double =>
+          (val is num && val.toDouble().isFinite) ||
+              (val is String && (double.tryParse(val)?.isFinite ?? false)),
+        _ when existing is int =>
+          val is int ||
+              (val is num && val.isFinite) ||
+              (val is String && int.tryParse(val) != null),
+        _ when existing is bool => val is bool,
+        _ when existing is String => val is String && val.trim().isNotEmpty,
+        _ => false,
+      };
+      if (valid) {
+        current[key] = val;
       }
     }
     return RaglanConfig.fromJson(current);
@@ -480,12 +531,22 @@ class RaglanConfig {
     }
     return false;
   }
+}
 
-  String get progressStorageKey {
-    final raw =
-        '${id}_${garmentType.id}_${gaugeSts}_${gaugeRows}_${mainStitch}_${raglanLineStyle.id}_${chestCircCm}_$neckCircCm';
-    return base64Url.encode(utf8.encode(raw)).replaceAll('=', '');
+/// Przycina tekst do maksymalnie [maxCodeUnits] jednostek UTF-16 bez rozbijania
+/// par surogatów Unicode (np. emoji 🧶).
+String truncateUtf16Safe(String input, int maxCodeUnits) {
+  if (maxCodeUnits <= 0 || input.isEmpty) return '';
+  if (input.length <= maxCodeUnits) return input;
+  final sb = StringBuffer();
+  var used = 0;
+  for (final rune in input.runes) {
+    final units = rune > 0xFFFF ? 2 : 1;
+    if (used + units > maxCodeUnits) break;
+    sb.writeCharCode(rune);
+    used += units;
   }
+  return sb.toString();
 }
 
 /// Buduje nazwę kopii mieszczącą się w limicie [kMaxPatternTitleLength] znaków,
@@ -497,7 +558,7 @@ String buildBoundedCopyTitle(String original) {
   final base = trimmed.isEmpty ? 'Wzór raglanowy' : trimmed;
   final trimmedBase = base.length + suffix.length <= maxLen
       ? base
-      : base.substring(0, maxLen - suffix.length).trimRight();
+      : truncateUtf16Safe(base, maxLen - suffix.length).trimRight();
   return '$trimmedBase$suffix';
 }
 

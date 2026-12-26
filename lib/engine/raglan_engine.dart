@@ -551,10 +551,8 @@ class RaglanEngine {
         : (foldedBrim ? 11.0 : 5.5);
     final hatHeightCm = cfg.hatHeightCm;
 
-    var castOn = math.max(64, roundHalfUp(targetCircCm * stsPerCm / 8.0) * 8);
-    while ((castOn - 4 * stripSts) % 4 != 0) {
-      castOn += 4;
-    }
+    final castOn = math.max(64, roundHalfUp(targetCircCm * stsPerCm / 8.0) * 8);
+    assert((castOn - 4 * stripSts) % 4 == 0);
     final wedgeInit = (castOn - 4 * stripSts) ~/ 4;
     final effCircCm = roundN(castOn / stsPerCm, 1);
     final actualEasePct = roundN((1.0 - effCircCm / headCm) * 100.0, 1);
@@ -744,6 +742,18 @@ class RaglanEngine {
           delta = -8;
           curTotal += delta;
           secCounts = makeWedgeCounts(curWedge, stripSts);
+          if (extraCloseRounds == 0 && cr == crownRows) {
+            alerts.add(
+              RowAlert(
+                type: 'bind_off',
+                labelPl:
+                    'Koniec robótki: przewlecz nitkę przez pozostałe ${plSts(curTotal)} i ściągnij czubek',
+              ),
+            );
+            instr.add(
+              'Przetnij nitkę (20 cm), przewlecz dwukrotnie przez ${plSts(curTotal)} i mocno ściągnij czubek.',
+            );
+          }
         } else if (isFinalCinchDec) {
           final targetAfter = curTotal ~/ 2;
           delta = targetAfter - curTotal;
@@ -766,15 +776,6 @@ class RaglanEngine {
           curWedge = 0;
           secCounts = makeWedgeCounts(0, curTotal ~/ 4);
         } else {
-          if (extraCloseRounds == 0 && cr == crownRows) {
-            alerts.add(
-              RowAlert(
-                type: 'bind_off',
-                labelPl:
-                    'Koniec robótki: przewlecz nitkę przez pozostałe ${plSts(curTotal)} i ściągnij czubek',
-              ),
-            );
-          }
           final sTxt = raglanStripText(stripSts, 'OKR', cfg.raglanStyle);
           for (var k = 1; k <= 4; k++) {
             final wTxt = generateStitchText(
@@ -791,11 +792,6 @@ class RaglanEngine {
             final mS = k < 4 ? 'M${2 * k}' : 'koniec okrążenia (MRS)';
             instr.add('$k. klin: $wTxt -> przełóż marker $mW');
             instr.add('$k. pasek reglanowy: $sTxt -> przełóż marker $mS');
-          }
-          if (extraCloseRounds == 0 && cr == crownRows) {
-            instr.add(
-              'Przetnij nitkę (20 cm), przewlecz dwukrotnie przez ${plSts(curTotal)} i mocno ściągnij czubek.',
-            );
           }
           secCounts = makeWedgeCounts(curWedge, stripSts);
         }
@@ -1235,6 +1231,8 @@ class RaglanEngine {
     final buttonholeRows = <int>[];
     final bhWidth = cfg.buttonholeWidthSts;
     if (isCardigan &&
+        bhWidth > 0 &&
+        cfg.bandSts >= bhWidth + 2 &&
         cfg.buttonholeStartRow > 0 &&
         cfg.buttonholeSpacingRows > 0) {
       var bh = cfg.buttonholeStartRow;

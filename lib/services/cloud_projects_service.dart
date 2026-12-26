@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../engine/raglan_engine.dart';
 import '../engine/raglan_models.dart';
@@ -99,9 +100,7 @@ class CloudProjectsService {
   String _boundedTitle(String title) {
     final t = title.trim();
     if (t.isEmpty) return 'Projekt raglanowy';
-    return t.length > kMaxPatternTitleLength
-        ? t.substring(0, kMaxPatternTitleLength)
-        : t;
+    return truncateUtf16Safe(t, kMaxPatternTitleLength);
   }
 
   Future<List<SavedCloudProject>> listProjects() async {
@@ -169,7 +168,7 @@ class CloudProjectsService {
           ),
         );
       } catch (_) {
-        // Skip malformed documents safely.
+        debugPrint('CloudProjectsService: pominięto uszkodzony dokument ${doc.id}');
       }
     }
     projects.sort((a, b) {
@@ -200,12 +199,13 @@ class CloudProjectsService {
     final configJson = jsonEncode(syncedConfig.toJson());
     final bodyJson = jsonEncode(completedBodyRows.toList()..sort());
     final sleeveJson = jsonEncode(completedSleeveRows.toList()..sort());
-    final cleanNotes = notes.length > 2000 ? notes.substring(0, 2000) : notes;
+    final cleanNotes = truncateUtf16Safe(notes, 2000);
 
-    if (configJson.length > 16384) {
+    if (utf8.encode(configJson).length > 16384) {
       return 'Konfiguracja projektu przekracza dopuszczalny rozmiar.';
     }
-    if (bodyJson.length > 4096 || sleeveJson.length > 4096) {
+    if (utf8.encode(bodyJson).length > 4096 ||
+        utf8.encode(sleeveJson).length > 4096) {
       return 'Zapis postępu przekracza dopuszczalny rozmiar.';
     }
 
