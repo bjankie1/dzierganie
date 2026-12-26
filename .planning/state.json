@@ -26,13 +26,13 @@
     {
       "number": "5",
       "name": "Wielowzorowość, Lista wzorów i automatyczny zapis w bazie",
-      "status": "pending"
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "/gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 5 of 5 · executing"
+    "command": "/gsd-new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
   },
-  "updated_at": "2026-12-25T21:56:04.007Z"
+  "updated_at": "2026-12-26T07:17:28.654Z"
 }

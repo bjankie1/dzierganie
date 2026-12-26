@@ -14,7 +14,7 @@ Aplikacja Flutter Web / PWA dla Małgosi (`https://pracownia-raglanu-4827.web.ap
 - [x] **Phase 2: Wizualizacja 3D, Wykrój 2D i responsywny UI (Flutter Web/PWA)** - Interaktywny mesh 3D, schemat krawiecki 2D, 4 zakładki po polsku i manifest PWA.
 - [x] **Phase 3: Warstwa Firebase, AI Logic i reguły bezpieczeństwa** - Auth Google + allowlist, Firestore CRUD, integracja `firebase_ai` oraz `firestore.rules` (audyt 5/5).
 - [x] **Phase 4: Provisioning chmury i wdrożenie live** - Konfiguracja `pracownia-raglanu-4827`, AI Logic, release reguł i pierwszy deploy na Firebase Hosting.
-- [ ] **Phase 5: Wielowzorowość, Lista wzorów i automatyczny zapis w bazie** - Wiele nazwanych wzorów w Firestore, lista wzorów, auto-zapis i tryb gościa (wstępny prototyp wdrożony na live; oczekuje na `discuss-phase` / korektę wg Open GSD).
+- [x] **Phase 5: Wielowzorowość, Lista wzorów i automatyczny zapis w bazie** - Wiele nazwanych wzorów w Firestore, lista wzorów, auto-zapis i tryb gościa (wstępny prototyp wdrożony na live; oczekuje na `discuss-phase` / korektę wg Open GSD). (completed 2026-12-26)
 
 ## Phase Details
 
@@ -73,7 +73,7 @@ Aplikacja Flutter Web / PWA dla Małgosi (`https://pracownia-raglanu-4827.web.ap
   4. Debounced auto-save po zmianie parametrów (`800 ms`) i odznaczeniu rzędów (`350 ms`) z natychmiastowym zapisem przy zmianie ekranu.
   5. Pełna praca w trybie gościa w pamięci bez zapisu do bazy i pamięci lokalnej.
   6. Testy widgetowe/jednostkowe, build produkcyjny Web i wdrożenie live przechodzą po uzgodnieniu `05-CONTEXT.md`.
-**Plans**: 3/3 plans executed
+**Plans**: 3/3 plans complete
 
 Plans:
 **Wave 1**
