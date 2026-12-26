@@ -73,7 +73,7 @@ Aplikacja Flutter Web / PWA dla Małgosi (`https://pracownia-raglanu-4827.web.ap
   4. Debounced auto-save po zmianie parametrów (`800 ms`) i odznaczeniu rzędów (`350 ms`) z natychmiastowym zapisem przy zmianie ekranu.
   5. Pełna praca w trybie gościa w pamięci bez zapisu do bazy i pamięci lokalnej.
   6. Testy widgetowe/jednostkowe, build produkcyjny Web i wdrożenie live przechodzą po uzgodnieniu `05-CONTEXT.md`.
-**Plans**: 2/3 plans executed
+**Plans**: 3/3 plans executed
 
 Plans:
 **Wave 1**
@@ -83,4 +83,4 @@ Plans:
 - [x] 05-02-PLAN.md — Wave 2: Utwardzenie `CloudProjectsService`, aktualizacja `PatternsListView`, `TabSetupView`, `TabStepsView`, `TabVerifierAssistantView` oraz orkiestracja DI/auto-save/dialogów w `StudioShell` (`D-01..D-12`)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 05-03-PLAN.md — Wave 3: Aktualizacja `test/widget_test.dart`, nowa suita `test/phase5_flows_test.dart`, build `web --release` (`pracownia-raglanu-db`), deploy wyłącznie Firebase Hosting i `checkpoint:human-verify`
+- [x] 05-03-PLAN.md — Wave 3: Aktualizacja `test/widget_test.dart`, nowa suita `test/phase5_flows_test.dart`, build `web --release` (`pracownia-raglanu-db`), deploy wyłącznie Firebase Hosting i `checkpoint:human-verify`
