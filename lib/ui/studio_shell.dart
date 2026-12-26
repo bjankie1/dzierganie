@@ -66,7 +66,9 @@ class _StudioShellState extends State<StudioShell> {
   String? _lastSignedInUid;
   int _sessionEpoch = 0;
   int _stepsFocusToken = 0;
+  int _listRequestSeq = 0;
   bool _isProgressDialogOpen = false;
+  bool _isCrudDialogOpen = false;
 
   Timer? _autoSaveTimer;
   Future<void>? _activeSaveFuture;
@@ -159,9 +161,7 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<void> _handleSignOut() async {
-    if (_cloudService.canSync && (_autoSaveTimer?.isActive ?? false)) {
-      await _flushCloudSave(showSnackOnError: false);
-    }
+    await _flushBeforeTransition(showSnackOnError: false);
     await _authService.signOut();
     if (mounted && !_authService.state.isSignedIn && _lastSignedInUid != null) {
       _resetSessionToGuestStarter();
@@ -177,6 +177,8 @@ class _StudioShellState extends State<StudioShell> {
         _resetSessionToGuestStarter();
       } else {
         _autoSaveTimer?.cancel();
+        _pendingSaveAfterCurrent = false;
+        _pendingShowError = false;
         _bootstrappedUid = null;
         setState(() {
           _cloudProjects = const [];
@@ -189,7 +191,22 @@ class _StudioShellState extends State<StudioShell> {
     }
 
     if (user != null) {
+      if (_lastSignedInUid != null && _lastSignedInUid != user.uid) {
+        _resetSessionToGuestStarter();
+      }
       _lastSignedInUid = user.uid;
+    }
+
+    if (!auth.isAuthorized) {
+      _autoSaveTimer?.cancel();
+      _pendingSaveAfterCurrent = false;
+      _pendingShowError = false;
+      _bootstrappedUid = null;
+      setState(() {
+        _cloudProjects = const [];
+        _isLoadingProjects = false;
+      });
+      return;
     }
 
     if (auth.isAuthorized && user != null && user.uid != _bootstrappedUid) {
@@ -212,6 +229,7 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<void> _bootstrapUserPatterns(String uid) async {
+    final reqSeq = ++_listRequestSeq;
     setState(() {
       _isLoadingProjects = true;
       _projectsErrorPl = null;
@@ -219,15 +237,21 @@ class _StudioShellState extends State<StudioShell> {
     try {
       final prefs = await _prefsFuture;
       final list = await _cloudService.listProjects();
-      if (!mounted || _bootstrappedUid != uid) return;
+      if (!mounted || _bootstrappedUid != uid || reqSeq != _listRequestSeq) {
+        return;
+      }
 
       setState(() {
         _cloudProjects = list;
         _isLoadingProjects = false;
+        _projectsErrorPl = null;
       });
 
       if (list.isEmpty) {
         await _flushCloudSave(showSnackOnError: true);
+        if (!mounted || _bootstrappedUid != uid || reqSeq != _listRequestSeq) {
+          return;
+        }
         await _refreshCloudProjects(showLoader: false);
         if (!mounted || _bootstrappedUid != uid) return;
         setState(() {
@@ -248,13 +272,16 @@ class _StudioShellState extends State<StudioShell> {
           draftTitle: _config.titlePl,
           lastAccountTitle: target.titlePl,
         );
-        if (!mounted || _bootstrappedUid != uid) return;
+        if (!mounted || _bootstrappedUid != uid || reqSeq != _listRequestSeq) {
+          return;
+        }
         if (choice == GuestDraftChoice.saveAsNew) {
           await _flushCloudSave(showSnackOnError: true);
+          if (!mounted || _bootstrappedUid != uid) return;
           await _refreshCloudProjects(showLoader: false);
           if (!mounted || _bootstrappedUid != uid) return;
           setState(() => _showingPatternsList = false);
-        } else {
+        } else if (choice == GuestDraftChoice.discardAndOpenLast) {
           _hasUnsavedGuestEdits = false;
           _openTargetProject(target, uid: uid);
         }
@@ -262,7 +289,9 @@ class _StudioShellState extends State<StudioShell> {
         _openTargetProject(target, uid: uid);
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || _bootstrappedUid != uid || reqSeq != _listRequestSeq) {
+        return;
+      }
       setState(() {
         _isLoadingProjects = false;
         _projectsErrorPl =
@@ -295,6 +324,8 @@ class _StudioShellState extends State<StudioShell> {
 
   Future<void> _refreshCloudProjects({bool showLoader = true}) async {
     if (!_cloudService.canSync) return;
+    final startedUid = _authService.state.user?.uid;
+    final reqSeq = ++_listRequestSeq;
     if (showLoader && mounted) {
       setState(() {
         _isLoadingProjects = true;
@@ -303,13 +334,22 @@ class _StudioShellState extends State<StudioShell> {
     }
     try {
       final list = await _cloudService.listProjects();
-      if (!mounted) return;
+      if (!mounted ||
+          _authService.state.user?.uid != startedUid ||
+          reqSeq != _listRequestSeq) {
+        return;
+      }
       setState(() {
         _cloudProjects = list;
         _isLoadingProjects = false;
+        _projectsErrorPl = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          _authService.state.user?.uid != startedUid ||
+          reqSeq != _listRequestSeq) {
+        return;
+      }
       setState(() {
         _isLoadingProjects = false;
         _projectsErrorPl =
@@ -322,10 +362,19 @@ class _StudioShellState extends State<StudioShell> {
     if (_cloudService.canSync) {
       _autoSaveTimer?.cancel();
       _autoSaveTimer = Timer(delay, () {
-        unawaited(_flushCloudSave(showSnackOnError: false));
+        unawaited(_flushCloudSave(showSnackOnError: true));
       });
     } else if (!_authService.state.isSignedIn) {
       _hasUnsavedGuestEdits = true;
+    }
+  }
+
+  Future<void> _flushBeforeTransition({bool showSnackOnError = false}) async {
+    if (!_cloudService.canSync) return;
+    if (_autoSaveTimer?.isActive ?? false) {
+      await _flushCloudSave(showSnackOnError: showSnackOnError);
+    } else if (_activeSaveFuture != null) {
+      await _activeSaveFuture;
     }
   }
 
@@ -350,15 +399,20 @@ class _StudioShellState extends State<StudioShell> {
         final startedProjectId = _activeProjectId;
         if (!_cloudService.canSync || startedUid == null) break;
 
+        final snapshotConfig = _config;
+        final snapshotBodyRows = Set<int>.from(_completedBodyRows);
+        final snapshotSleeveRows = Set<int>.from(_completedSleeveRows);
+        final snapshotNotes = _activeNotes;
+
         if (mounted) {
           setState(() => _isSavingCloud = true);
         }
         final err = await _cloudService.saveProject(
           projectId: startedProjectId,
-          config: _config,
-          completedBodyRows: _completedBodyRows,
-          completedSleeveRows: _completedSleeveRows,
-          notes: _activeNotes,
+          config: snapshotConfig,
+          completedBodyRows: snapshotBodyRows,
+          completedSleeveRows: snapshotSleeveRows,
+          notes: snapshotNotes,
         );
         if (!mounted) break;
         final stillSameSession = _authService.state.user?.uid == startedUid &&
@@ -395,8 +449,9 @@ class _StudioShellState extends State<StudioShell> {
     bool? simKomin,
     bool scheduleSave = true,
   }) async {
-    final komin = simKomin ?? _simulateKomin;
-    final effective = komin && next.garmentType != GarmentType.hat
+    final komin = (simKomin ?? _simulateKomin) &&
+        next.garmentType != GarmentType.hat;
+    final effective = komin
         ? next.copyWith(unIncreasedNeckRows: 16)
         : next.copyWith(unIncreasedNeckRows: 0);
 
@@ -440,9 +495,7 @@ class _StudioShellState extends State<StudioShell> {
     }
 
     if (choice == ProgressConflictChoice.copyAndApply) {
-      if (_cloudService.canSync && (_autoSaveTimer?.isActive ?? false)) {
-        await _flushCloudSave(showSnackOnError: false);
-      }
+      await _flushBeforeTransition(showSnackOnError: false);
       if (!mounted) return null;
       final copyTitle = buildBoundedCopyTitle(_config.titlePl);
       final newConfig = effective.copyWith(titlePl: copyTitle);
@@ -515,9 +568,7 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<void> _openPatternsList() async {
-    if (_cloudService.canSync && (_autoSaveTimer?.isActive ?? false)) {
-      await _flushCloudSave(showSnackOnError: false);
-    }
+    await _flushBeforeTransition(showSnackOnError: false);
     if (!mounted) return;
     setState(() => _showingPatternsList = true);
     if (_cloudService.canSync) {
@@ -526,15 +577,20 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<void> _createNewPattern() async {
-    final res = await showCreatePatternDialog(
-      context,
-      currentPatternTitle: _config.titlePl,
-    );
+    if (_isCrudDialogOpen) return;
+    _isCrudDialogOpen = true;
+    final ({String titlePl, NewPatternChoice choice})? res;
+    try {
+      res = await showCreatePatternDialog(
+        context,
+        currentPatternTitle: _config.titlePl,
+      );
+    } finally {
+      _isCrudDialogOpen = false;
+    }
     if (res == null || !mounted) return;
 
-    if (_cloudService.canSync && (_autoSaveTimer?.isActive ?? false)) {
-      await _flushCloudSave(showSnackOnError: false);
-    }
+    await _flushBeforeTransition(showSnackOnError: false);
     if (!mounted) return;
 
     final base = switch (res.choice) {
@@ -585,9 +641,7 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<void> _openCloudPattern(SavedCloudProject proj) async {
-    if (_cloudService.canSync && (_autoSaveTimer?.isActive ?? false)) {
-      await _flushCloudSave(showSnackOnError: false);
-    }
+    await _flushBeforeTransition(showSnackOnError: false);
     if (!mounted) return;
     final uid = _authService.state.user?.uid;
     if (uid != null) {
@@ -604,23 +658,40 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<void> _renameCloudPattern(SavedCloudProject proj) async {
-    final nextTitle = await showRenamePatternDialog(
-      context,
-      initialTitle: proj.titlePl,
-    );
+    if (_isCrudDialogOpen) return;
+    _isCrudDialogOpen = true;
+    final String? nextTitle;
+    try {
+      nextTitle = await showRenamePatternDialog(
+        context,
+        initialTitle: proj.titlePl,
+      );
+    } finally {
+      _isCrudDialogOpen = false;
+    }
     if (nextTitle == null || nextTitle == proj.titlePl || !mounted) return;
+
+    final startedUid = _authService.state.user?.uid;
+    final activeDocId = _cloudService.docIdForCurrentUser(_activeProjectId);
+    if (proj.projectId == activeDocId) {
+      await _flushBeforeTransition(showSnackOnError: false);
+    } else if (_activeSaveFuture != null) {
+      await _activeSaveFuture;
+    }
+    if (!mounted || _authService.state.user?.uid != startedUid) return;
 
     final err = await _cloudService.renameProject(
       project: proj,
       newTitlePl: nextTitle,
     );
-    if (!mounted) return;
+    if (!mounted || _authService.state.user?.uid != startedUid) return;
     if (err != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
       return;
     }
-    final activeDocId = _cloudService.docIdForCurrentUser(_activeProjectId);
-    if (proj.projectId == activeDocId) {
+    final currentActiveDocId =
+        _cloudService.docIdForCurrentUser(_activeProjectId);
+    if (proj.projectId == currentActiveDocId) {
       setState(() {
         _config = _config.copyWith(titlePl: nextTitle);
         _pattern = RaglanEngine.calculatePattern(_config);
@@ -630,17 +701,27 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<void> _duplicateCloudPattern(SavedCloudProject proj) async {
-    if (_cloudService.canSync && (_autoSaveTimer?.isActive ?? false)) {
-      await _flushCloudSave(showSnackOnError: false);
+    if (_isCrudDialogOpen) return;
+    _isCrudDialogOpen = true;
+    final startedUid = _authService.state.user?.uid;
+    final String? copyTitle;
+    try {
+      await _flushBeforeTransition(showSnackOnError: false);
+      if (!mounted || _authService.state.user?.uid != startedUid) return;
+      // Przekazuj surowy proj.titlePl — showCopyPatternNameDialog samo wywołuje
+      // buildBoundedCopyTitle dokładnie raz (bez podwójnego sufiksu).
+      copyTitle = await showCopyPatternNameDialog(
+        context,
+        initialTitle: proj.titlePl,
+      );
+    } finally {
+      _isCrudDialogOpen = false;
     }
-    if (!mounted) return;
-    // Przekazuj surowy proj.titlePl — showCopyPatternNameDialog samo wywołuje
-    // buildBoundedCopyTitle dokładnie raz (bez podwójnego sufiksu).
-    final copyTitle = await showCopyPatternNameDialog(
-      context,
-      initialTitle: proj.titlePl,
-    );
-    if (copyTitle == null || !mounted) return;
+    if (copyTitle == null ||
+        !mounted ||
+        _authService.state.user?.uid != startedUid) {
+      return;
+    }
 
     final newId = CloudProjectsService.generatePatternId();
     final copyConfig = proj.config.copyWith(
@@ -654,13 +735,13 @@ class _StudioShellState extends State<StudioShell> {
       completedSleeveRows: const {},
       notes: proj.notes,
     );
-    if (!mounted) return;
+    if (!mounted || _authService.state.user?.uid != startedUid) return;
     if (err != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
       return;
     }
     await _refreshCloudProjects(showLoader: false);
-    if (!mounted) return;
+    if (!mounted || _authService.state.user?.uid != startedUid) return;
 
     final uid = _authService.state.user?.uid;
     final newDocId = _cloudService.docIdForCurrentUser(newId) ?? newId;
@@ -696,10 +777,17 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<void> _deleteCloudPattern(SavedCloudProject proj) async {
-    final confirmed = await showDeletePatternConfirmDialog(
-      context,
-      titlePl: proj.titlePl,
-    );
+    if (_isCrudDialogOpen) return;
+    _isCrudDialogOpen = true;
+    final bool confirmed;
+    try {
+      confirmed = await showDeletePatternConfirmDialog(
+        context,
+        titlePl: proj.titlePl,
+      );
+    } finally {
+      _isCrudDialogOpen = false;
+    }
     if (!confirmed || !mounted) return;
 
     final activeDocId = _cloudService.docIdForCurrentUser(_activeProjectId);
