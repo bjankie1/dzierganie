@@ -786,23 +786,35 @@ void main() {
             patch: {'gaugeSts': 24.0},
             summaryPl: 'Próbka 24 o.',
           );
-        final pattern = RaglanEngine.calculatePattern(
-          builtInPresets['wife_turquoise_cardigan']!,
-        );
+        final config = builtInPresets['wife_turquoise_cardigan']!;
+        final pattern = RaglanEngine.calculatePattern(config);
+        var applyCalls = 0;
 
         await tester.pumpWidget(
           MaterialApp(
             theme: buildStudioTheme(Brightness.light),
             home: Scaffold(
-              body: TabVerifierAssistantView(
-                activeProjectId: 'p1',
+              body: TabSetupView(
+                authState: auth.state,
+                config: config,
                 pattern: pattern,
-                verifyRowNumber: 27,
-                onVerifyRowChanged: (_) {},
-                authService: auth,
-                geminiService: gemini,
-                onApplyAiPatch: (_, _) async => null,
+                simulateKomin: false,
+                hasStartedProgress: false,
+                canSyncCloud: true,
+                isSavingCloud: false,
+                onConfigChanged: (_) {},
+                onToggleKomin: (_) {},
+                onCreateNewPattern: () {},
+                onOpenPatternsList: () {},
+                onRecheckAccess: () {},
                 onSignOut: () {},
+                onJumpToVisualizer: () {},
+                onJumpToSteps: () {},
+                geminiService: gemini,
+                onApplyAiPatch: (_, _) async {
+                  applyCalls++;
+                  return null;
+                },
                 photoPickerOverride: () async => (
                   bytes: _png1x1,
                   name: 'probka.png',
@@ -814,15 +826,72 @@ void main() {
         );
         await _pumpSteps(tester, count: 3);
 
-        await tester.tap(find.text('Dodaj zdjęcie wzoru / etykiety / swetra'));
+        final photoBtn = find.text('Dodaj zdjęcie wzoru / etykiety / swetra');
+        await tester.ensureVisible(photoBtn);
+        await tester.tap(photoBtn);
         await _pumpSteps(tester, count: 6);
 
         expect(gemini.extractCalls, 1);
+        expect(applyCalls, 1);
         expect(
           find.text('Anulowano zastosowanie odczytu ze zdjęcia.'),
           findsOneWidget,
         );
-        expect(find.textContaining('Zaktualizowałam pola projektu'), findsNothing);
+        expect(find.textContaining('Próbka 24 o.'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'authorized user sees photo import only in TabSetupView and updated verifier subtitle',
+      (tester) async {
+        _setViewport(tester);
+        final user = FakeUser(uid: 'u1', email: 'ania@example.com');
+        final auth = FakeAuthAllowlistService(
+          initialState: AuthSessionState(
+            cloudConfigured: true,
+            user: user,
+            isAuthorized: true,
+          ),
+        );
+        final cloud = FakeCloudProjectsService(authService: auth);
+
+        await tester.pumpWidget(_wrapStudio(auth: auth, cloud: cloud));
+        await _pumpSteps(tester, count: 6);
+
+        final photoBtnFinder = find.text(
+          'Dodaj zdjęcie wzoru / etykiety / swetra',
+          skipOffstage: false,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(TabSetupView, skipOffstage: false),
+            matching: photoBtnFinder,
+            skipOffstage: false,
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(TabVerifierAssistantView, skipOffstage: false),
+            matching: photoBtnFinder,
+            skipOffstage: false,
+          ),
+          findsNothing,
+        );
+
+        await _tapNavTab(tester, 'Weryfikator');
+        await _pumpSteps(tester, count: 4);
+
+        expect(
+          find.text(
+            'Pomoc dziewiarska krok po kroku dopasowana do bieżącego wzoru',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Dodaj zdjęcie wzoru / etykiety / swetra'),
+          findsNothing,
+        );
       },
     );
 

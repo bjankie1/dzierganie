@@ -1,6 +1,3 @@
-import 'dart:typed_data';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/raglan_engine.dart';
@@ -19,9 +16,7 @@ class TabVerifierAssistantView extends StatefulWidget {
     required this.onVerifyRowChanged,
     required this.authService,
     required this.geminiService,
-    required this.onApplyAiPatch,
     required this.onSignOut,
-    this.photoPickerOverride,
   });
 
   final String activeProjectId;
@@ -30,11 +25,7 @@ class TabVerifierAssistantView extends StatefulWidget {
   final ValueChanged<int> onVerifyRowChanged;
   final AuthAllowlistService authService;
   final GeminiKnittingService geminiService;
-  final Future<String?> Function(Map<String, dynamic> patch, String summaryPl)
-      onApplyAiPatch;
   final VoidCallback onSignOut;
-  final Future<({Uint8List bytes, String name, String mimeType})?> Function()?
-      photoPickerOverride;
 
   @override
   State<TabVerifierAssistantView> createState() =>
@@ -47,11 +38,7 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
   final _chatCtrl = TextEditingController();
   final List<KnittingChatMessage> _chatHistory = [];
 
-  bool _analyzingImage = false;
   bool _sendingChat = false;
-  String? _aiNotice;
-  Uint8List? _pendingImageBytes;
-  String? _pendingImageName;
 
   @override
   void initState() {
@@ -121,118 +108,6 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
     });
   }
 
-  static const int _maxPhotoBytes = 10 * 1024 * 1024;
-  static const Set<String> _allowedPhotoExts = {'jpg', 'jpeg', 'png', 'webp'};
-
-  Future<void> _pickAndAnalyzePhoto() async {
-    if (_analyzingImage) return;
-    var startedAnalyzing = false;
-    try {
-      final Uint8List bytes;
-      final String fileName;
-      final String mime;
-      final override = widget.photoPickerOverride;
-      if (override != null) {
-        final picked = await override();
-        if (picked == null) return;
-        bytes = picked.bytes;
-        fileName = picked.name;
-        mime = picked.mimeType;
-      } else {
-        final file = await FilePicker.pickFile(
-          type: FileType.image,
-          dialogTitle: 'Wybierz zdjęcie wzoru, etykiety włóczki lub swetra',
-        );
-        if (file == null) return;
-        final ext = (file.extension ?? '').toLowerCase();
-        if (!_allowedPhotoExts.contains(ext)) {
-          if (!mounted) return;
-          setState(() {
-            _aiNotice =
-                'Nieobsługiwany format pliku (wybierz JPG, PNG lub WEBP).';
-          });
-          return;
-        }
-        final knownSize = file.lengthSync();
-        if (knownSize != null && knownSize > _maxPhotoBytes) {
-          if (!mounted) return;
-          setState(() {
-            _aiNotice = 'Wybrane zdjęcie jest zbyt duże (maks. 10 MB).';
-          });
-          return;
-        }
-        bytes = await file.readAsBytes();
-        if (bytes.length > _maxPhotoBytes) {
-          if (!mounted) return;
-          setState(() {
-            _aiNotice = 'Wybrane zdjęcie jest zbyt duże (maks. 10 MB).';
-          });
-          return;
-        }
-        fileName = file.name;
-        mime = ext == 'png'
-            ? 'image/png'
-            : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
-      }
-      if (!mounted) return;
-
-      startedAnalyzing = true;
-      setState(() {
-        _pendingImageBytes = bytes;
-        _pendingImageName = fileName;
-        _analyzingImage = true;
-        _aiNotice = 'Analizuję zdjęcie „$fileName”...';
-      });
-
-      final res = await widget.geminiService.extractConfigFromImage(
-        bytes: bytes,
-        mimeType: mime,
-        userNote: _chatCtrl.text.trim(),
-      );
-      if (!mounted) return;
-      if (res.errorPl != null) {
-        setState(() {
-          _aiNotice = res.errorPl;
-        });
-        return;
-      }
-      final outcome = await widget.onApplyAiPatch(res.patch, res.summaryPl);
-      if (!mounted) return;
-      if (outcome == null) {
-        setState(() {
-          _aiNotice = 'Anulowano zastosowanie odczytu ze zdjęcia.';
-        });
-        return;
-      }
-      setState(() {
-        _aiNotice = outcome;
-        _chatHistory.add(
-          KnittingChatMessage(
-            isUser: true,
-            text: 'Przeanalizuj zdjęcie i przelicz wzór.',
-            attachmentName: fileName,
-          ),
-        );
-        _chatHistory.add(
-          KnittingChatMessage(
-            isUser: false,
-            text:
-                '${res.summaryPl}\n\nZaktualizowałam pola projektu — przeliczenie oczek i wizualizacja 3D zostały odświeżone automatycznie.',
-          ),
-        );
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _aiNotice = 'Nie udało się wczytać zdjęcia: $e';
-      });
-    } finally {
-      if (startedAnalyzing && mounted) {
-        setState(() => _analyzingImage = false);
-      }
-    }
-  }
-
   Future<void> _sendChat() async {
     final msg = _chatCtrl.text.trim();
     if (msg.isEmpty || _sendingChat) return;
@@ -240,7 +115,6 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
     final priorHistory = List<KnittingChatMessage>.from(_chatHistory);
     setState(() {
       _sendingChat = true;
-      _aiNotice = null;
       _chatHistory.add(KnittingChatMessage(isUser: true, text: msg));
     });
     final reply = await widget.geminiService.askKnittingCoach(
@@ -552,7 +426,8 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
 
     return SectionCard(
       title: 'Asystent Dziewiarski',
-      subtitle: 'Odczyt wzorów i etykiet ze zdjęć oraz pomoc krok po kroku',
+      subtitle:
+          'Pomoc dziewiarska krok po kroku dopasowana do bieżącego wzoru',
       icon: Icons.auto_awesome_outlined,
       child: !auth.cloudConfigured
           ? Container(
@@ -573,7 +448,7 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(
-                  'Zaloguj się kontem Google, aby przesyłać zdjęcia wzorów lub etykiet włóczek i zadawać pytania dopasowane do Twojego bieżącego projektu.',
+                  'Zaloguj się kontem Google, aby zadawać pytania dziewiarskie dopasowane do Twojego bieżącego projektu.',
                   style: TextStyle(fontSize: 13, height: 1.45),
                 ),
                 const SizedBox(height: 12),
@@ -597,51 +472,6 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                OutlinedButton.icon(
-                  onPressed: _analyzingImage ? null : _pickAndAnalyzePhoto,
-                  icon: const Icon(Icons.add_photo_alternate_outlined),
-                  label: Text(
-                    _analyzingImage
-                        ? 'Analizuję zdjęcie...'
-                        : 'Dodaj zdjęcie wzoru / etykiety / swetra',
-                  ),
-                ),
-                if (_pendingImageBytes != null) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Image.memory(
-                          _pendingImageBytes!,
-                          width: 48,
-                          height: 48,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _pendingImageName ?? 'Wybrane zdjęcie',
-                          style: theme.textTheme.bodySmall,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                if (_aiNotice != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    _aiNotice!,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: StudioColors.teal,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
                 Container(
                   height: 290,
                   padding: const EdgeInsets.all(10),

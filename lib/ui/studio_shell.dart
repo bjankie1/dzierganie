@@ -901,6 +901,8 @@ class _StudioShellState extends State<StudioShell> {
               : null,
           onJumpToVisualizer: () => setState(() => _tabIndex = 1),
           onJumpToSteps: () => setState(() => _tabIndex = 2),
+          geminiService: _geminiService,
+          onApplyAiPatch: _handleApplyAiPatch,
         ),
         TabVisualizerView(
           pattern: _pattern,
@@ -942,7 +944,6 @@ class _StudioShellState extends State<StudioShell> {
           onVerifyRowChanged: (r) => setState(() => _verifyRowNumber = r),
           authService: _authService,
           geminiService: _geminiService,
-          onApplyAiPatch: _handleApplyAiPatch,
           onSignOut: _handleSignOut,
         ),
       ],

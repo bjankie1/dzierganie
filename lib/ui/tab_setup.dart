@@ -1,8 +1,12 @@
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/raglan_models.dart';
 import '../engine/stitch_catalog.dart';
 import '../services/auth_allowlist_service.dart';
+import '../services/gemini_knitting_service.dart';
 import 'access_denied_panel.dart';
 import 'studio_theme.dart';
 
@@ -25,6 +29,9 @@ class TabSetupView extends StatelessWidget {
     this.onRequestSignIn,
     required this.onJumpToVisualizer,
     required this.onJumpToSteps,
+    this.geminiService,
+    this.onApplyAiPatch,
+    this.photoPickerOverride,
   });
 
   final AuthSessionState authState;
@@ -43,17 +50,39 @@ class TabSetupView extends StatelessWidget {
   final VoidCallback? onRequestSignIn;
   final VoidCallback onJumpToVisualizer;
   final VoidCallback onJumpToSteps;
+  final GeminiKnittingService? geminiService;
+  final Future<String?> Function(Map<String, dynamic> patch, String summaryPl)?
+      onApplyAiPatch;
+  final Future<({Uint8List bytes, String name, String mimeType})?> Function()?
+      photoPickerOverride;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isWide = MediaQuery.sizeOf(context).width >= 1020;
+    final isSignedInWithoutAccess = authState.cloudConfigured &&
+        authState.isSignedIn &&
+        (authState.isCheckingAccess || !authState.isAuthorized);
+    final canShowPhotoImport = !isSignedInWithoutAccess &&
+        (!authState.cloudConfigured ||
+            !authState.isSignedIn ||
+            (geminiService != null && onApplyAiPatch != null));
 
     final leftColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildPatternIdentityCard(theme),
+        _buildPatternIdentityCard(theme, isSignedInWithoutAccess),
         const SizedBox(height: 16),
+        if (canShowPhotoImport) ...[
+          _PhotoConfigImportCard(
+            authState: authState,
+            onRequestSignIn: onRequestSignIn,
+            geminiService: geminiService,
+            onApplyAiPatch: onApplyAiPatch,
+            photoPickerOverride: photoPickerOverride,
+          ),
+          const SizedBox(height: 16),
+        ],
         _buildModeAndRaglanStyle(theme),
         const SizedBox(height: 16),
         if (config.sizingMode == SizingMode.normalize &&
@@ -98,10 +127,10 @@ class TabSetupView extends StatelessWidget {
     );
   }
 
-  Widget _buildPatternIdentityCard(ThemeData theme) {
-    final isSignedInWithoutAccess = authState.cloudConfigured &&
-        authState.isSignedIn &&
-        (authState.isCheckingAccess || !authState.isAuthorized);
+  Widget _buildPatternIdentityCard(
+    ThemeData theme,
+    bool isSignedInWithoutAccess,
+  ) {
     final isGuestOrLocal = !authState.cloudConfigured || !authState.isSignedIn;
     final statusText = isSavingCloud
         ? 'Zapisywanie zmian w bazie...'
@@ -1419,6 +1448,292 @@ class _PatternTitleFieldState extends State<_PatternTitleField> {
           widget.onChanged(trimmed);
         }
       },
+    );
+  }
+}
+
+class _PhotoConfigImportCard extends StatefulWidget {
+  const _PhotoConfigImportCard({
+    required this.authState,
+    this.onRequestSignIn,
+    this.geminiService,
+    this.onApplyAiPatch,
+    this.photoPickerOverride,
+  });
+
+  final AuthSessionState authState;
+  final VoidCallback? onRequestSignIn;
+  final GeminiKnittingService? geminiService;
+  final Future<String?> Function(Map<String, dynamic> patch, String summaryPl)?
+      onApplyAiPatch;
+  final Future<({Uint8List bytes, String name, String mimeType})?> Function()?
+      photoPickerOverride;
+
+  @override
+  State<_PhotoConfigImportCard> createState() => _PhotoConfigImportCardState();
+}
+
+class _PhotoConfigImportCardState extends State<_PhotoConfigImportCard> {
+  static const int _maxPhotoBytes = 10 * 1024 * 1024;
+  static const Set<String> _allowedPhotoExts = {'jpg', 'jpeg', 'png', 'webp'};
+
+  final _noteCtrl = TextEditingController();
+  bool _analyzingImage = false;
+  String? _aiNotice;
+  Uint8List? _pendingImageBytes;
+  String? _pendingImageName;
+
+  @override
+  void didUpdateWidget(covariant _PhotoConfigImportCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.authState.user?.uid != widget.authState.user?.uid ||
+        oldWidget.authState.isAuthorized != widget.authState.isAuthorized) {
+      _noteCtrl.clear();
+      _pendingImageBytes = null;
+      _pendingImageName = null;
+      _aiNotice = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickAndAnalyzePhoto() async {
+    if (_analyzingImage) return;
+    final gemini = widget.geminiService;
+    final applyPatch = widget.onApplyAiPatch;
+    if (gemini == null || applyPatch == null) return;
+    final startedUid = widget.authState.user?.uid;
+    if (!widget.authState.isAuthorized) return;
+    var startedAnalyzing = false;
+    try {
+      final Uint8List bytes;
+      final String fileName;
+      final String mime;
+      final override = widget.photoPickerOverride;
+      if (override != null) {
+        final picked = await override();
+        if (picked == null) return;
+        bytes = picked.bytes;
+        fileName = picked.name;
+        mime = picked.mimeType;
+      } else {
+        final file = await FilePicker.pickFile(
+          type: FileType.image,
+          dialogTitle: 'Wybierz zdjęcie wzoru, etykiety włóczki lub swetra',
+        );
+        if (file == null) return;
+        final ext = (file.extension ?? '').toLowerCase();
+        if (!_allowedPhotoExts.contains(ext)) {
+          if (!mounted ||
+              widget.authState.user?.uid != startedUid ||
+              !widget.authState.isAuthorized) {
+            return;
+          }
+          setState(() {
+            _aiNotice =
+                'Nieobsługiwany format pliku (wybierz JPG, PNG lub WEBP).';
+          });
+          return;
+        }
+        final knownSize = file.lengthSync();
+        if (knownSize != null && knownSize > _maxPhotoBytes) {
+          if (!mounted ||
+              widget.authState.user?.uid != startedUid ||
+              !widget.authState.isAuthorized) {
+            return;
+          }
+          setState(() {
+            _aiNotice = 'Wybrane zdjęcie jest zbyt duże (maks. 10 MB).';
+          });
+          return;
+        }
+        bytes = await file.readAsBytes();
+        if (!mounted ||
+            widget.authState.user?.uid != startedUid ||
+            !widget.authState.isAuthorized) {
+          return;
+        }
+        if (bytes.length > _maxPhotoBytes) {
+          setState(() {
+            _aiNotice = 'Wybrane zdjęcie jest zbyt duże (maks. 10 MB).';
+          });
+          return;
+        }
+        fileName = file.name;
+        mime = ext == 'png'
+            ? 'image/png'
+            : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
+      }
+      if (!mounted ||
+          widget.authState.user?.uid != startedUid ||
+          !widget.authState.isAuthorized) {
+        return;
+      }
+
+      startedAnalyzing = true;
+      setState(() {
+        _pendingImageBytes = bytes;
+        _pendingImageName = fileName;
+        _analyzingImage = true;
+        _aiNotice = 'Analizuję zdjęcie „$fileName”...';
+      });
+
+      final res = await gemini.extractConfigFromImage(
+        bytes: bytes,
+        mimeType: mime,
+        userNote: _noteCtrl.text.trim(),
+      );
+      if (!mounted ||
+          widget.authState.user?.uid != startedUid ||
+          !widget.authState.isAuthorized) {
+        return;
+      }
+      if (res.errorPl != null) {
+        setState(() {
+          _aiNotice = res.errorPl;
+        });
+        return;
+      }
+      final outcome = await applyPatch(res.patch, res.summaryPl);
+      if (!mounted ||
+          widget.authState.user?.uid != startedUid ||
+          !widget.authState.isAuthorized) {
+        return;
+      }
+      if (outcome == null) {
+        setState(() {
+          _aiNotice = 'Anulowano zastosowanie odczytu ze zdjęcia.';
+        });
+        return;
+      }
+      setState(() {
+        _aiNotice = '${res.summaryPl}\n$outcome';
+      });
+    } catch (e) {
+      if (!mounted ||
+          widget.authState.user?.uid != startedUid ||
+          !widget.authState.isAuthorized) {
+        return;
+      }
+      setState(() {
+        _aiNotice = 'Nie udało się wczytać zdjęcia: $e';
+      });
+    } finally {
+      if (startedAnalyzing && mounted) {
+        setState(() => _analyzingImage = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final auth = widget.authState;
+
+    return SectionCard(
+      title: 'Uzupełnij parametry ze zdjęcia',
+      subtitle:
+          'Wgraj zdjęcie wzoru z książki, etykiety włóczki lub zmierzonego swetra',
+      icon: Icons.add_photo_alternate_outlined,
+      child: !auth.cloudConfigured
+          ? Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.45,
+                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                'Odczyt parametrów ze zdjęcia wymaga uruchomienia usług sieciowych i logowania.',
+                style: TextStyle(fontSize: 13, height: 1.45),
+              ),
+            )
+          : !auth.isSignedIn
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Zaloguj się kontem Google, aby automatycznie odczytać próbkę, wymiary lub metraż włóczki ze zdjęcia wzoru albo etykiety.',
+                  style: TextStyle(fontSize: 13, height: 1.45),
+                ),
+                if (widget.onRequestSignIn != null) ...[
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                    ),
+                    onPressed: widget.onRequestSignIn,
+                    icon: const Icon(Icons.login, size: 18),
+                    label: const Text('Zaloguj, aby wgrać zdjęcie'),
+                  ),
+                ],
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _noteCtrl,
+                  decoration: const InputDecoration(
+                    hintText:
+                        'Opcjonalna wskazówka do zdjęcia (np. rozmiar M)...',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                  ),
+                  onPressed: _analyzingImage ? null : _pickAndAnalyzePhoto,
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                  label: Text(
+                    _analyzingImage
+                        ? 'Analizuję zdjęcie...'
+                        : 'Dodaj zdjęcie wzoru / etykiety / swetra',
+                  ),
+                ),
+                if (_pendingImageBytes != null) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.memory(
+                          _pendingImageBytes!,
+                          width: 48,
+                          height: 48,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _pendingImageName ?? 'Wybrane zdjęcie',
+                          style: theme.textTheme.bodySmall,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (_aiNotice != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _aiNotice!,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: StudioColors.teal,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
     );
   }
 }
