@@ -20,7 +20,6 @@ class TabVerifierAssistantView extends StatefulWidget {
     required this.authService,
     required this.geminiService,
     required this.onApplyAiPatch,
-    required this.onOpenAdminAllowlist,
     required this.onSignOut,
     this.photoPickerOverride,
   });
@@ -33,7 +32,6 @@ class TabVerifierAssistantView extends StatefulWidget {
   final GeminiKnittingService geminiService;
   final Future<String?> Function(Map<String, dynamic> patch, String summaryPl)
       onApplyAiPatch;
-  final VoidCallback onOpenAdminAllowlist;
   final VoidCallback onSignOut;
   final Future<({Uint8List bytes, String name, String mimeType})?> Function()?
       photoPickerOverride;
@@ -556,13 +554,6 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
       title: 'Asystent Dziewiarski',
       subtitle: 'Odczyt wzorów i etykiet ze zdjęć oraz pomoc krok po kroku',
       icon: Icons.auto_awesome_outlined,
-      trailing: auth.isAdmin
-          ? IconButton(
-              tooltip: 'Zarządzaj listą kont',
-              onPressed: widget.onOpenAdminAllowlist,
-              icon: const Icon(Icons.admin_panel_settings_outlined),
-            )
-          : null,
       child: !auth.cloudConfigured
           ? Container(
               padding: const EdgeInsets.all(14),

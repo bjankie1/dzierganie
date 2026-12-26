@@ -943,7 +943,6 @@ class _StudioShellState extends State<StudioShell> {
           authService: _authService,
           geminiService: _geminiService,
           onApplyAiPatch: _handleApplyAiPatch,
-          onOpenAdminAllowlist: _openAdminAllowlist,
           onSignOut: _handleSignOut,
         ),
       ],

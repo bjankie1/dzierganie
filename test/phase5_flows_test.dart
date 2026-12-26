@@ -802,7 +802,6 @@ void main() {
                 authService: auth,
                 geminiService: gemini,
                 onApplyAiPatch: (_, _) async => null,
-                onOpenAdminAllowlist: () {},
                 onSignOut: () {},
                 photoPickerOverride: () async => (
                   bytes: _png1x1,
@@ -824,6 +823,43 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('Zaktualizowałam pola projektu'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'admin sees no allowlist button inside verifier card while both AppBar entries remain',
+      (tester) async {
+        _setViewport(tester);
+        final adminUser = FakeUser(uid: 'admin-1', email: kAdminEmailLower);
+        final auth = FakeAuthAllowlistService(
+          initialState: AuthSessionState(
+            cloudConfigured: true,
+            user: adminUser,
+            isAdmin: true,
+            isAuthorized: true,
+          ),
+        );
+        final cloud = FakeCloudProjectsService(authService: auth);
+
+        await tester.pumpWidget(_wrapStudio(auth: auth, cloud: cloud));
+        await _pumpSteps(tester, count: 6);
+
+        await tester.tap(find.text('Weryfikator'));
+        await _pumpSteps(tester, count: 4);
+
+        expect(find.byTooltip('Zarządzaj listą kont'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byTooltip('Lista uprawnionych kont'),
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byTooltip(kAdminEmailLower));
+        await _pumpSteps(tester, count: 4);
+
+        expect(find.text('Lista uprawnionych kont'), findsOneWidget);
       },
     );
   });
