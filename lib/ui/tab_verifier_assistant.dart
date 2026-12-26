@@ -155,7 +155,8 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
           });
           return;
         }
-        if (file.size > _maxPhotoBytes) {
+        final knownSize = file.lengthSync();
+        if (knownSize != null && knownSize > _maxPhotoBytes) {
           if (!mounted) return;
           setState(() {
             _aiNotice = 'Wybrane zdjęcie jest zbyt duże (maks. 10 MB).';
