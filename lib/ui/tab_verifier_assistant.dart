@@ -114,14 +114,21 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
         final k1 = _actualSections.containsKey('left_sleeve')
             ? 'left_sleeve'
             : keys[0];
-        final k2 = _actualSections.containsKey('back') ? 'back' : keys[1];
+        final k2 = _actualSections.containsKey('raglan_3')
+            ? 'raglan_3'
+            : keys[1];
         _actualSections[k1] = (_actualSections[k1] ?? 0) + 1;
         _actualSections[k2] = (_actualSections[k2] ?? 0) - 1;
       }
     });
   }
 
+  static const int _maxPhotoBytes = 10 * 1024 * 1024;
+  static const Set<String> _allowedPhotoExts = {'jpg', 'jpeg', 'png', 'webp'};
+
   Future<void> _pickAndAnalyzePhoto() async {
+    if (_analyzingImage) return;
+    var startedAnalyzing = false;
     try {
       final Uint8List bytes;
       final String fileName;
@@ -139,15 +146,38 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
           dialogTitle: 'Wybierz zdjęcie wzoru, etykiety włóczki lub swetra',
         );
         if (file == null) return;
+        final ext = (file.extension ?? '').toLowerCase();
+        if (!_allowedPhotoExts.contains(ext)) {
+          if (!mounted) return;
+          setState(() {
+            _aiNotice =
+                'Nieobsługiwany format pliku (wybierz JPG, PNG lub WEBP).';
+          });
+          return;
+        }
+        if (file.size > _maxPhotoBytes) {
+          if (!mounted) return;
+          setState(() {
+            _aiNotice = 'Wybrane zdjęcie jest zbyt duże (maks. 10 MB).';
+          });
+          return;
+        }
         bytes = await file.readAsBytes();
+        if (bytes.length > _maxPhotoBytes) {
+          if (!mounted) return;
+          setState(() {
+            _aiNotice = 'Wybrane zdjęcie jest zbyt duże (maks. 10 MB).';
+          });
+          return;
+        }
         fileName = file.name;
-        final ext = (file.extension ?? 'jpg').toLowerCase();
         mime = ext == 'png'
             ? 'image/png'
             : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
       }
       if (!mounted) return;
 
+      startedAnalyzing = true;
       setState(() {
         _pendingImageBytes = bytes;
         _pendingImageName = fileName;
@@ -163,12 +193,10 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
       if (!mounted) return;
       if (res.errorPl != null) {
         setState(() {
-          _analyzingImage = false;
           _aiNotice = res.errorPl;
         });
         return;
       }
-      setState(() => _analyzingImage = false);
       final outcome = await widget.onApplyAiPatch(res.patch, res.summaryPl);
       if (!mounted) return;
       if (outcome == null) {
@@ -197,9 +225,12 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _analyzingImage = false;
         _aiNotice = 'Nie udało się wczytać zdjęcia: $e';
       });
+    } finally {
+      if (startedAnalyzing && mounted) {
+        setState(() => _analyzingImage = false);
+      }
     }
   }
 
@@ -207,13 +238,14 @@ class _TabVerifierAssistantViewState extends State<TabVerifierAssistantView> {
     final msg = _chatCtrl.text.trim();
     if (msg.isEmpty || _sendingChat) return;
     _chatCtrl.clear();
+    final priorHistory = List<KnittingChatMessage>.from(_chatHistory);
     setState(() {
       _sendingChat = true;
       _aiNotice = null;
       _chatHistory.add(KnittingChatMessage(isUser: true, text: msg));
     });
     final reply = await widget.geminiService.askKnittingCoach(
-      history: _chatHistory,
+      history: priorHistory,
       message: msg,
       pattern: widget.pattern,
     );

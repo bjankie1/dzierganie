@@ -29,14 +29,23 @@ class UnauthorizedAccessPanel extends StatelessWidget {
       'Kalkulator, podgląd 3D/2D, instrukcja krok po kroku i weryfikator oczek nadal działają w pamięci RAM — zablokowane są wyłącznie zapis i odczyt wzorów w bazie oraz Asystent AI.';
 
   Future<void> _copyAdminEmail(BuildContext context) async {
-    await Clipboard.setData(const ClipboardData(text: kAdminEmailLower));
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Skopiowano adres e-mail: $kAdminEmailLower'),
-        ),
-      );
+    var copied = false;
+    try {
+      await Clipboard.setData(const ClipboardData(text: kAdminEmailLower));
+      copied = true;
+    } catch (_) {
+      copied = false;
     }
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          copied
+              ? 'Skopiowano adres e-mail: $kAdminEmailLower'
+              : 'Nie udało się skopiować automatycznie — zaznacz adres: $kAdminEmailLower',
+        ),
+      ),
+    );
   }
 
   Future<void> _handleMailto(BuildContext context) async {
@@ -47,15 +56,8 @@ class UnauthorizedAccessPanel extends StatelessWidget {
     } catch (_) {
       launched = false;
     }
-    if (!launched) {
-      await Clipboard.setData(const ClipboardData(text: kAdminEmailLower));
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Skopiowano adres e-mail: $kAdminEmailLower'),
-          ),
-        );
-      }
+    if (!launched && context.mounted) {
+      await _copyAdminEmail(context);
     }
   }
 

@@ -413,59 +413,63 @@ Future<GuestDraftChoice?> showGuestDraftOnSignInDialog(
 }) {
   return showDialog<GuestDraftChoice>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text(
-        'Masz niezapisany szkic z trybu gościa',
-        style: TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-          height: 1.2,
+    barrierDismissible: false,
+    builder: (ctx) => PopScope(
+      canPop: false,
+      child: AlertDialog(
+        title: const Text(
+          'Masz niezapisany szkic z trybu gościa',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            height: 1.2,
+          ),
         ),
-      ),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Przed zalogowaniem zmieniono wzór „$draftTitle”. '
-                'Na Twoim koncie czeka już ostatni zapisany wzór „$lastAccountTitle”. '
-                'Wybierz, co chcesz otworzyć:',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w400,
-                  height: 1.5,
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Przed zalogowaniem zmieniono wzór „$draftTitle”. '
+                  'Na Twoim koncie czeka już ostatni zapisany wzór „$lastAccountTitle”. '
+                  'Wybierz, co chcesz otworzyć:',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
+                    height: 1.5,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                key: const Key('d07_save_draft_btn'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(48, 48),
+                const SizedBox(height: 16),
+                FilledButton(
+                  key: const Key('d07_save_draft_btn'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                  ),
+                  onPressed: () =>
+                      Navigator.of(ctx).pop(GuestDraftChoice.saveAsNew),
+                  child: const Text(
+                    'Zapisz bieżący szkic jako nowy wzór',
+                    textAlign: TextAlign.center,
+                  ),
                 ),
-                onPressed: () =>
-                    Navigator.of(ctx).pop(GuestDraftChoice.saveAsNew),
-                child: const Text(
-                  'Zapisz bieżący szkic jako nowy wzór',
-                  textAlign: TextAlign.center,
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  key: const Key('d07_discard_draft_btn'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                  ),
+                  onPressed: () =>
+                      Navigator.of(ctx).pop(GuestDraftChoice.discardAndOpenLast),
+                  child: const Text(
+                    'Odrzuć szkic i otwórz ostatni wzór z konta',
+                    textAlign: TextAlign.center,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                key: const Key('d07_discard_draft_btn'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                ),
-                onPressed: () =>
-                    Navigator.of(ctx).pop(GuestDraftChoice.discardAndOpenLast),
-                child: const Text(
-                  'Odrzuć szkic i otwórz ostatni wzór z konta',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

@@ -300,36 +300,48 @@ class TabSetupView extends StatelessWidget {
           _NumField(
             label: 'Próbka wzoru (o./10 cm)',
             value: config.origGaugeSts,
+            min: 4,
+            max: 40,
             deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origGaugeSts: v)),
           ),
           _NumField(
             label: 'Próbka wzoru (rz./10 cm)',
             value: config.origGaugeRows,
+            min: 6,
+            max: 60,
             deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origGaugeRows: v)),
           ),
           _IntField(
             label: 'Oczka dekoltu wzoru',
             value: config.origNeckSts,
+            min: 24,
+            max: 250,
             deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origNeckSts: v)),
           ),
           _IntField(
             label: 'Oczka klatki wzoru',
             value: config.origChestSts,
+            min: 40,
+            max: 500,
             deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origChestSts: v)),
           ),
           _IntField(
             label: 'Oczka rękawa wzoru',
             value: config.origSleeveSts,
+            min: 16,
+            max: 200,
             deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origSleeveSts: v)),
           ),
           _IntField(
             label: 'Rzędy karczka wzoru',
             value: config.origYokeRows,
+            min: 10,
+            max: 140,
             deferCommit: hasStartedProgress,
             onChanged: (v) => onConfigChanged(config.copyWith(origYokeRows: v)),
           ),
@@ -1161,8 +1173,11 @@ class _NumFieldState extends State<_NumField> {
     _focus.addListener(_onFocusChange);
   }
 
-  String _fmt(double v) =>
-      v == v.roundToDouble() ? v.round().toString() : fmtDec(v, 1);
+  String _fmt(double v) {
+    if (v == v.roundToDouble()) return v.round().toString();
+    final twoDec = fmtDec(v, 2);
+    return twoDec.endsWith('0') ? fmtDec(v, 1) : twoDec;
+  }
 
   void _onFocusChange() {
     if (!_focus.hasFocus) {
@@ -1172,6 +1187,11 @@ class _NumFieldState extends State<_NumField> {
       }
       if (widget.deferCommit) {
         _commitFromText();
+      } else {
+        final v = double.tryParse(_ctrl.text.trim().replaceAll(',', '.'));
+        if (v == null || v < widget.min || v > widget.max) {
+          _ctrl.text = _fmt(widget.value);
+        }
       }
     }
   }
@@ -1272,6 +1292,11 @@ class _IntFieldState extends State<_IntField> {
       }
       if (widget.deferCommit) {
         _commitFromText();
+      } else {
+        final v = int.tryParse(_ctrl.text.trim());
+        if (v == null || v < widget.min || v > widget.max) {
+          _ctrl.text = widget.value.toString();
+        }
       }
     }
   }
@@ -1353,6 +1378,13 @@ class _PatternTitleFieldState extends State<_PatternTitleField> {
   void initState() {
     super.initState();
     _ctrl = TextEditingController(text: widget.value);
+    _focus.addListener(_onFocusChange);
+  }
+
+  void _onFocusChange() {
+    if (!_focus.hasFocus && _ctrl.text.trim().isEmpty) {
+      _ctrl.text = widget.value;
+    }
   }
 
   @override
@@ -1365,6 +1397,7 @@ class _PatternTitleFieldState extends State<_PatternTitleField> {
 
   @override
   void dispose() {
+    _focus.removeListener(_onFocusChange);
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();

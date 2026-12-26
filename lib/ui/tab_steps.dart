@@ -56,6 +56,7 @@ class _TabStepsViewState extends State<TabStepsView> {
   final GlobalKey _targetRowKey = GlobalKey();
   final GlobalKey _sliverListKey = GlobalKey();
   int _handledFocusToken = 0;
+  int _autoScrollGeneration = 0;
   int? _targetRowNumber;
   String _targetSection = 'body';
   bool _showAllDoneBanner = false;
@@ -85,6 +86,14 @@ class _TabStepsViewState extends State<TabStepsView> {
       _targetRowNumber = null;
       return;
     }
+    if (_showAllDoneBanner &&
+        !findFirstIncompleteTarget(
+          widget.pattern,
+          widget.completedBodyRows,
+          widget.completedSleeveRows,
+        ).allDone) {
+      _showAllDoneBanner = false;
+    }
     if (widget.openFocusToken != _handledFocusToken &&
         widget.openFocusToken > 0) {
       _handledFocusToken = widget.openFocusToken;
@@ -100,8 +109,15 @@ class _TabStepsViewState extends State<TabStepsView> {
       _targetRowNumber = target.rowNumber;
       _showAllDoneBanner = target.allDone;
       final token = _handledFocusToken;
+      final generation = ++_autoScrollGeneration;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _performAutoScroll(target.index, token: token, attempt: 0, jumps: 0);
+        _performAutoScroll(
+          target.index,
+          token: token,
+          generation: generation,
+          attempt: 0,
+          jumps: 0,
+        );
       });
     }
   }
@@ -109,18 +125,25 @@ class _TabStepsViewState extends State<TabStepsView> {
   void _performAutoScroll(
     int targetIdx, {
     required int token,
+    required int generation,
     required int attempt,
     required int jumps,
     double? minBoundOffset,
     double? maxBoundOffset,
   }) {
-    if (!mounted || token != _handledFocusToken) return;
+    if (!mounted ||
+        token != _handledFocusToken ||
+        generation != _autoScrollGeneration ||
+        _section != _targetSection) {
+      return;
+    }
     if (!_scrollController.hasClients) {
       if (attempt < 8) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _performAutoScroll(
             targetIdx,
             token: token,
+            generation: generation,
             attempt: attempt + 1,
             jumps: jumps,
             minBoundOffset: minBoundOffset,
@@ -205,6 +228,7 @@ class _TabStepsViewState extends State<TabStepsView> {
           _performAutoScroll(
             targetIdx,
             token: token,
+            generation: generation,
             attempt: attempt,
             jumps: jumps + 1,
             minBoundOffset: nextMin,
@@ -224,12 +248,59 @@ class _TabStepsViewState extends State<TabStepsView> {
       _performAutoScroll(
         targetIdx,
         token: token,
+        generation: generation,
         attempt: attempt,
         jumps: jumps + 1,
         minBoundOffset: nextMin,
         maxBoundOffset: nextMax,
       );
     });
+  }
+
+  Future<void> _confirmResetProgress(BuildContext context, int doneCount) async {
+    if (doneCount == 0) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'Wyzerować postęp rzędów?',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            height: 1.2,
+          ),
+        ),
+        content: const Text(
+          'Wszystkie odhaczone rzędy tego wzoru zostaną odznaczone.',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w400,
+            height: 1.5,
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('reset_progress_cancel_btn'),
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Zachowaj postęp'),
+          ),
+          FilledButton(
+            key: const Key('reset_progress_confirm_btn'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              backgroundColor: StudioColors.crimson,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Wyzeruj postęp'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      widget.onResetProgress();
+    }
   }
 
   void _jumpToNext() {
@@ -354,6 +425,7 @@ class _TabStepsViewState extends State<TabStepsView> {
                                 ],
                                 selected: {showBody ? 'body' : 'sleeves'},
                                 onSelectionChanged: (s) {
+                                  _autoScrollGeneration++;
                                   setState(() {
                                     _section = s.first;
                                     _phaseFilter = 'all';
@@ -390,7 +462,11 @@ class _TabStepsViewState extends State<TabStepsView> {
                                     minWidth: 48,
                                     minHeight: 48,
                                   ),
-                                  onPressed: widget.onResetProgress,
+                                  onPressed: () => _confirmResetProgress(
+                                    context,
+                                    widget.completedBodyRows.length +
+                                        widget.completedSleeveRows.length,
+                                  ),
                                   icon: const Icon(Icons.restart_alt),
                                 ),
                               ],
@@ -466,20 +542,27 @@ class _TabStepsViewState extends State<TabStepsView> {
                             ChoiceChip(
                               label: const Text('Wszystkie fazy'),
                               selected: _phaseFilter == 'all',
-                              onSelected: (_) =>
-                                  setState(() => _phaseFilter = 'all'),
+                              onSelected: (_) {
+                                _autoScrollGeneration++;
+                                setState(() => _phaseFilter = 'all');
+                              },
                             ),
                             for (final entry in phases.entries)
                               ChoiceChip(
                                 label: Text(entry.value),
                                 selected: _phaseFilter == entry.key,
-                                onSelected: (_) =>
-                                    setState(() => _phaseFilter = entry.key),
+                                onSelected: (_) {
+                                  _autoScrollGeneration++;
+                                  setState(() => _phaseFilter = entry.key);
+                                },
                               ),
                             FilterChip(
                               label: const Text('Ukryj ukończone'),
                               selected: _hideDone,
-                              onSelected: (v) => setState(() => _hideDone = v),
+                              onSelected: (v) {
+                                _autoScrollGeneration++;
+                                setState(() => _hideDone = v);
+                              },
                             ),
                           ],
                         ),

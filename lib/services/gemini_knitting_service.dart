@@ -170,7 +170,10 @@ class GeminiKnittingService {
       final contents = <Content>[
         Content.text(_patternContext(pattern)),
       ];
-      for (final msg in history.take(12)) {
+      final recentHistory = history.length > 12
+          ? history.sublist(history.length - 12)
+          : history;
+      for (final msg in recentHistory) {
         contents.add(
           msg.isUser
               ? Content.text(msg.text)
