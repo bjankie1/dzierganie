@@ -19,23 +19,23 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-25)
+See: .planning/PROJECT.md (updated 2026-12-26)
 
 **Core value:** Bezpieczne, deterministyczne projektowanie i dzierganie swetrów oraz czapek raglanowych po polsku — bez skrótów, błędów liczenia oczek i prucia.
-**Current focus:** Phase 05 — Wielowzorowość, Lista wzorów i automatyczny zapis w bazie
+**Current focus:** Milestone v1.0 complete (5/5 phases)
 
 ## Current Position
 
-Phase: 05
-Plan: Not started
-Status: All phases complete
+Phase: 05 (complete)
+Plan: 3 of 3 complete
+Status: All phases complete — Milestone v1.0 ready to close
 Last activity: 2026-12-26 — Phase 05 complete
 
-Progress: [████████░░] 80%
+Progress: [██████████] 100%
 
 ## Live Infrastructure
 
-- **Adres live:** `https://pracownia-raglanu-4827.web.app` (`HTTP/2 200`, 41 plików)
+- **Adres live:** `https://pracownia-raglanu-4827.web.app` (`HTTP 200`, 41 plików)
 - **Projekt Firebase / GCP:** `pracownia-raglanu-4827` (Standard BYOP, `billingEnabled: True`, region kanoniczny: `us-east1`)
 - **Aplikacja Web:** `1:464637399797:web:2662c8225fa8f133532bbc` (`Pracownia Raglanu`)
 - **Baza Firestore:** `pracownia-raglanu-db` (Enterprise, `us-east1`, `freeTier: true`, `DATA_ACCESS_MODE_ENABLED`, `REALTIME_UPDATES_MODE_ENABLED`)
@@ -46,14 +46,17 @@ Progress: [████████░░] 80%
 ## Performance Metrics
 
 **Velocity:**
-- Total plans tracked in GSD format: 1 (`05-01`, prototype implemented prior to GSD repair)
+- Total plans tracked in GSD format: 3 (`05-01`, `05-02`, `05-03` — 3/3 complete)
 - Phases 1–4 completed as v1.0 baseline (pre-git)
 
-**Latest Verification (Phase 5 prototype, 2026-12-25):**
-- `flutter analyze`: **0 problemów** (`7,8 s`)
-- `flutter test`: **14/14 zaliczone** (10 silnika + 4 widgetowe/formatowania daty, desktop `1280×900` i mobile `390×844`)
-- `flutter build web --release` (z `--dart-define`): **sukces** (`106,2 s`, `Wasm dry run succeeded.`)
-- `firebase deploy --only hosting`: **sukces** (`HTTP/2 200` na `https://pracownia-raglanu-4827.web.app`)
+**Latest Verification (Phase 5 final + 23/23 code-review fixes, 2026-12-26):**
+- `flutter analyze`: **0 problemów** (`1,7 s`)
+- `flutter test`: **43/43 zaliczone** (`25` silnika + `4` widgetowe + `14` przepływów Fazy 5)
+- `flutter build web --release` (bez `--dart-define`): **sukces** (`88,2 s`, `Wasm dry run succeeded.`, `databaseId: pracownia-raglanu-db` w `build/web/firebase-config.json`)
+- `firebase deploy --only hosting`: **sukces** (`HTTP 200` na `https://pracownia-raglanu-4827.web.app`, `firestore.rules` nietknięte)
+- `05-VERIFICATION.md`: **`passed`** (`18/18` must-haves, `0` `behavior_unverified`)
+- `05-SECURITY.md`: **`verified`** (`0` otwartych zagrożeń, ASVS L1)
+- `05-REVIEW-FIX.md` / `05-REVIEW-DISPOSITION.md`: **`23/23` naprawione** (`0` otwartych)
 
 **Per-Plan Metrics:**
 
@@ -61,6 +64,7 @@ Progress: [████████░░] 80%
 |------|----------|-------|-------|
 | Phase 05 P01 | 4 min | 3 tasks | 6 files |
 | Phase 05 P02 | 6 min | 3 tasks | 6 files |
+| Phase 05 P03 | 1 session + checkpoint | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -68,17 +72,18 @@ Progress: [████████░░] 80%
 
 - [Baseline]: `use_worktrees: false` w `.planning/config.json` dla kompatybilności ze zdalnym kontenerem Antigravity.
 - [Baseline]: `mode: interactive` oraz jawne bramki `workflow.discuss_mode: "discuss"`, `workflow.research: true`, `workflow.plan_check: true`, `workflow.verifier: true`, `hooks.workflow_guard: true`.
-- [Phase 5]: Aplikacja live na Firebase Hosting **nie została cofnięta** zgodnie z decyzją użytkownika; Faza 5 oczekuje na sesję `/gsd-discuss-phase 5` w celu przeglądu i ewentualnej korekty szarych stref.
-- [Phase 05]: 05-01: needleMm i ribNeedleMm pozostają polami strukturalnymi w hasStructuralDifferenceFrom (D-06, Open Question #1).
-- [Phase 05]: 05-01: mailto URI w UnauthorizedAccessPanel tworzone wyłącznie ze stałej kAdminEmailLower z fallbackiem Clipboard.setData (D-03, T-05-01).
-- [Phase 05]: 05-01: Zachowano wszystkie 3 wpisy builtInPresets; dodano createNeutralConfigForType dla cardigan/pullover/hat (D-04, D-09).
-- [Phase 05]: 05-02: Serializowana kolejka zapisu (_activeSaveFuture + _pendingSaveAfterCurrent) i anulowanie timera w _deleteCloudPattern chronią niezmienność createdAt i przed wskrzeszeniem usuniętego wzoru.
-- [Phase 05]: 05-02: _duplicateCloudPattern przekazuje surowy proj.titlePl do showCopyPatternNameDialog, które raz wywołuje buildBoundedCopyTitle (brak podwójnego sufiksu).
-- [Phase 05]: 05-02: Zastosowano finalny copywriting z 05-UI-SPEC.md (bez gołego Anuluj, Ukończone rzędy: {done} z {total}) i cele dotykowe 48x48px z Semantics na checkboxach.
+- [Phase 05]: 05-01: `needleMm` i `ribNeedleMm` pozostają polami strukturalnymi w `hasStructuralDifferenceFrom` (`D-06`).
+- [Phase 05]: 05-01: `mailto` URI w `UnauthorizedAccessPanel` tworzone wyłącznie ze stałej `kAdminEmailLower` z fallbackiem `Clipboard.setData` (`D-03`, `T-05-01`).
+- [Phase 05]: 05-01: Zachowano wszystkie 3 wpisy `builtInPresets`; dodano `createNeutralConfigForType` dla `cardigan`/`pullover`/`hat` (`D-04`, `D-09`).
+- [Phase 05]: 05-02: Serializowana kolejka zapisu (`_activeSaveFuture` + `_pendingSaveAfterCurrent`) i anulowanie timera w `_deleteCloudPattern` chronią niezmienność `createdAt` i przed wskrzeszeniem usuniętego wzoru.
+- [Phase 05]: 05-02: `_duplicateCloudPattern` przekazuje surowy `proj.titlePl` do `showCopyPatternNameDialog`, które raz wywołuje `buildBoundedCopyTitle` (brak podwójnego sufiksu).
+- [Phase 05]: 05-02: Zastosowano finalny copywriting z `05-UI-SPEC.md` (bez gołego `Anuluj`, `Ukończone rzędy: {done} z {total}`) i cele dotykowe `48×48 px` z `Semantics` na checkboxach.
+- [Phase 05]: 05-03 / Code Review Remediation (`23/23`): `_flushBeforeTransition` i niemutowalne migawki zapisu w `_flushCloudSave`, izolacja przełączania `uid A -> uid B`, `truncateUtf16Safe` i limity bajtowe UTF-8 w `CloudProjectsService`, dialog potwierdzenia `_confirmResetProgress` oraz `PlatformFile.lengthSync()` dla limitu zdjęcia `10 MB`.
+- [Phase 05]: 05-03: Wdrożenie wyłącznie na Firebase Hosting (`--only hosting`, `git diff -- firestore.rules` pusty); ręczny smoke test live zatwierdzony przez użytkownika (`approved`).
 
 ### Pending Todos
 
-- Przeprowadzić `/gsd-discuss-phase 5` (szare strefy: `allowed_users` vs dowolne konto Google, ochrona postępu przy przeliczaniu wzoru, przejście gość → zalogowany, operacje na liście wzorów).
+- Brak.
 
 ### Blockers/Concerns
 
@@ -86,6 +91,6 @@ Progress: [████████░░] 80%
 
 ## Session Continuity
 
-Last session: 2026-12-25T21:56:05.495Z
-Stopped at: Phase 05 complete — all phases complete
+Last session: 2026-12-26
+Stopped at: Phase 05 complete — Milestone v1.0 ready to close
 Resume file: None
