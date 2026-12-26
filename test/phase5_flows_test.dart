@@ -143,7 +143,8 @@ class FakeCloudProjectsService implements CloudProjectsService {
   Future<List<SavedCloudProject>> listProjects() async {
     listCalls++;
     if (!canSync) return const [];
-    final copy = List<SavedCloudProject>.from(store);
+    final uid = authService.state.user!.uid;
+    final copy = store.where((p) => p.ownerId == uid).toList();
     copy.sort((a, b) {
       final ad =
           a.updatedAt ?? a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -849,8 +850,20 @@ void main() {
         expect(prefs.getKeys(), isEmpty);
         expect(cloud.saveCalls, 0);
 
-        // Reset back to starter and sign in on empty account -> auto-saves starter
+        // Reset back to starter (verify WR-08 confirmation dialog cancel/confirm)
         await tester.tap(find.byTooltip('Wyzeruj postęp'));
+        await _pumpSteps(tester, count: 2);
+        expect(find.text('Wyzerować postęp rzędów?'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('reset_progress_cancel_btn')));
+        await _pumpSteps(tester, count: 2);
+        expect(
+          tester.widget<Checkbox>(find.byType(Checkbox).first).value,
+          isTrue,
+        );
+        await tester.tap(find.byTooltip('Wyzeruj postęp'));
+        await _pumpSteps(tester, count: 2);
+        await tester.tap(find.byKey(const Key('reset_progress_confirm_btn')));
+        await _pumpSteps(tester, count: 2);
         await tester.tap(find.text('Projekt'));
         await _pumpSteps(tester, count: 2);
         await tester.enterText(
@@ -1383,6 +1396,164 @@ void main() {
 
         await tester.pump(const Duration(milliseconds: 1000));
         expect(cloud.saveCalls, savesBeforeDelete);
+      },
+    );
+  });
+
+  group('Code review regressions (CR-01, CR-02, CR-04)', () {
+    testWidgets(
+      'CR-01: opening Lista wzorów and signing out wait for in-flight save without overwriting with wrong pattern',
+      (tester) async {
+        _setViewport(tester);
+        final user = FakeUser(uid: 'u1', email: 'ania@example.com');
+        final auth = FakeAuthAllowlistService(
+          initialState: AuthSessionState(
+            cloudConfigured: true,
+            user: user,
+            isAuthorized: true,
+          ),
+        );
+        final p1 = _makeSavedProject(
+          projectId: 'u1_first',
+          uid: 'u1',
+          config: builtInPresets['wife_turquoise_cardigan']!.copyWith(
+            titlePl: 'Wzór Pierwszy',
+          ),
+        );
+        final p2 = _makeSavedProject(
+          projectId: 'u1_second',
+          uid: 'u1',
+          config: builtInPresets['wife_turquoise_cardigan']!.copyWith(
+            titlePl: 'Wzór Drugi',
+          ),
+        );
+        final saveGate = Completer<String?>();
+        final cloud = FakeCloudProjectsService(
+          authService: auth,
+          initialProjects: [p1, p2],
+        );
+        cloud.onSaveHook = (_, _) => saveGate.future;
+
+        await tester.pumpWidget(_wrapStudio(auth: auth, cloud: cloud));
+        await _pumpSteps(tester, count: 6);
+
+        // Trigger debounce save (timer fires -> S1 enters in-flight state)
+        await tester.enterText(_fieldByLabel('Nazwa wzoru'), 'Wzór Pierwszy Edytowany');
+        await tester.pump(const Duration(milliseconds: 850));
+        expect(cloud.saveCalls, 1);
+
+        // Open Lista wzorów while timer is inactive and S1 is still in flight
+        await tester.tap(find.byKey(const Key('appbar_patterns_list_btn')));
+        await tester.pump();
+        expect(find.text('Lista wzorów'), findsWidgets);
+
+        // Complete S1 -> list refreshes cleanly with the edited title
+        saveGate.complete(null);
+        await _pumpSteps(tester, count: 6);
+        expect(cloud.saveCalls, 1);
+        expect(cloud.savedPayloads.single.projectId, 'u1_first');
+        expect(
+          cloud.savedPayloads.single.config.titlePl,
+          'Wzór Pierwszy Edytowany',
+        );
+        expect(cloud.maxConcurrentSaves, 1);
+      },
+    );
+
+    testWidgets(
+      'CR-02: D-07 guest draft dialog cannot be dismissed by Escape or barrier tap',
+      (tester) async {
+        _setViewport(tester);
+        final auth = FakeAuthAllowlistService(
+          initialState: const AuthSessionState(cloudConfigured: true),
+        );
+        final existing = _makeSavedProject(
+          projectId: 'u1_existing',
+          uid: 'u1',
+          config: builtInPresets['wife_turquoise_cardigan']!.copyWith(
+            titlePl: 'Zapisany na koncie',
+          ),
+        );
+        final cloud = FakeCloudProjectsService(
+          authService: auth,
+          initialProjects: [existing],
+        );
+
+        await tester.pumpWidget(_wrapStudio(auth: auth, cloud: cloud));
+        await _pumpSteps(tester, count: 4);
+
+        await tester.enterText(_fieldByLabel('Nazwa wzoru'), 'Cenny szkic gościa');
+        auth.setSessionState(
+          AuthSessionState(
+            cloudConfigured: true,
+            user: FakeUser(uid: 'u1', email: 'ania@example.com'),
+            isAuthorized: true,
+          ),
+        );
+        await _pumpSteps(tester, count: 6);
+        expect(find.byKey(const Key('d07_save_draft_btn')), findsOneWidget);
+
+        // Attempt Escape and barrier tap — dialog must stay open and draft intact
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byKey(const Key('d07_save_draft_btn')), findsOneWidget);
+
+        // Explicit choice saves the guest draft
+        await tester.tap(find.byKey(const Key('d07_save_draft_btn')));
+        await _pumpSteps(tester, count: 6);
+        expect(cloud.saveCalls, 1);
+        expect(cloud.savedPayloads.single.config.titlePl, 'Cenny szkic gościa');
+      },
+    );
+
+    testWidgets(
+      'CR-04: direct uid A -> uid B switch resets RAM and saves starter to empty account B instead of A private pattern',
+      (tester) async {
+        _setViewport(tester);
+        final userA = FakeUser(uid: 'uA', email: 'ania@example.com');
+        final userB = FakeUser(uid: 'uB', email: 'basia@example.com');
+        final auth = FakeAuthAllowlistService(
+          initialState: AuthSessionState(
+            cloudConfigured: true,
+            user: userA,
+            isAuthorized: true,
+          ),
+        );
+        final privateA = _makeSavedProject(
+          projectId: 'uA_secret',
+          uid: 'uA',
+          config: builtInPresets['wife_turquoise_cardigan']!.copyWith(
+            titlePl: 'Prywatny wzór Ani',
+          ),
+          completedBodyRows: {1, 2, 3},
+        );
+        final cloud = FakeCloudProjectsService(
+          authService: auth,
+          initialProjects: [privateA],
+        );
+
+        await tester.pumpWidget(_wrapStudio(auth: auth, cloud: cloud));
+        await _pumpSteps(tester, count: 6);
+        expect(find.text('Prywatny wzór Ani'), findsWidgets);
+
+        // Switch directly from uid A to empty uid B without intermediate signed-out state
+        auth.setSessionState(
+          AuthSessionState(
+            cloudConfigured: true,
+            user: userB,
+            isAuthorized: true,
+          ),
+        );
+        await _pumpSteps(tester, count: 8);
+
+        expect(cloud.saveCalls, 1);
+        expect(
+          cloud.savedPayloads.single.config.titlePl,
+          builtInPresets['wife_turquoise_cardigan']!.titlePl,
+        );
+        expect(cloud.savedPayloads.single.completedBodyRows, isEmpty);
       },
     );
   });

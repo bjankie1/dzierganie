@@ -362,4 +362,88 @@ void main() {
       expect(cardTarget.index, equals(0));
     });
   });
+
+  group('Code review regressions (CR-03, WR-02, WR-03, WR-12)', () {
+    test('CR-03: fromJson rejects NaN/Infinity and mergePatch preserves valid config against bad types/enums/id', () {
+      final base = builtInPresets['wife_turquoise_cardigan']!;
+      final json = base.toJson();
+      json['gaugeSts'] = 'NaN';
+      json['chestCircCm'] = double.nan;
+      json['origChestSts'] = double.infinity;
+      json['motifW'] = double.nan;
+
+      final parsed = RaglanConfig.fromJson(json);
+      expect(parsed.gaugeSts, equals(18.0));
+      expect(parsed.chestCircCm, equals(94.0));
+      expect(parsed.origChestSts, equals(122));
+      expect(parsed.motifW, equals(3));
+
+      final patched = base.mergePatch({
+        'id': 'hijacked_id',
+        'gaugeSts': 'NaN',
+        'chestCircCm': 'not-a-number',
+        'garmentType': 'sweater',
+        'mainStitch': 'unknown_stitch',
+        'raglanStyle': 'invalid_style',
+        'hasCollarTab': 'yes',
+        'titlePl': '   ',
+        'needleMm': 4.0,
+      });
+      expect(patched.id, equals(base.id));
+      expect(patched.gaugeSts, equals(base.gaugeSts));
+      expect(patched.chestCircCm, equals(base.chestCircCm));
+      expect(patched.garmentType, equals(base.garmentType));
+      expect(patched.mainStitch, equals(base.mainStitch));
+      expect(patched.raglanStyle, equals(base.raglanStyle));
+      expect(patched.hasCollarTab, equals(base.hasCollarTab));
+      expect(patched.titlePl, equals(base.titlePl));
+      expect(patched.needleMm, equals(4.0));
+    });
+
+    test('WR-02: hat with raglanStripSts 1 or 2 emits bind_off alert in final crown round and passes invariants', () {
+      for (final stripSts in [1, 2]) {
+        final cfg = createNeutralConfigForType(GarmentType.hat)
+            .copyWith(raglanStripSts: stripSts);
+        final p = RaglanEngine.calculatePattern(cfg);
+        expect(p.invariants.allPassed, isTrue);
+        final lastRow = p.rows.last;
+        expect(
+          lastRow.alerts.any((a) => a.type == 'bind_off'),
+          isTrue,
+          reason: 'Missing bind_off alert for hat raglanStripSts=$stripSts',
+        );
+      }
+    });
+
+    test('WR-03: cardigan with bandSts=0 produces zero buttonholes and no negative stitch counts', () {
+      final cfg = builtInPresets['wife_turquoise_cardigan']!.copyWith(
+        bandSts: 0,
+        buttonholeStartRow: 11,
+        buttonholeSpacingRows: 20,
+        buttonholeWidthSts: 2,
+      );
+      final p = RaglanEngine.calculatePattern(cfg);
+      for (final row in p.rows) {
+        expect(row.alerts.any((a) => a.type == 'buttonhole'), isFalse);
+        for (final line in row.instructionsPl) {
+          expect(line.contains('-1'), isFalse, reason: 'Row ${row.rowNumber}: $line');
+          expect(line.contains('-4'), isFalse, reason: 'Row ${row.rowNumber}: $line');
+        }
+      }
+    });
+
+    test('WR-12: buildBoundedCopyTitle does not split UTF-16 surrogate pairs', () {
+      // 111 'a' + 1 emoji (2 UTF-16 units) = 113 > 112 base budget before ' (kopia)'
+      final title = '${'a' * 111}🧶extra';
+      final copy = buildBoundedCopyTitle(title);
+      expect(copy.endsWith(' (kopia)'), isTrue);
+      expect(copy.length, lessThanOrEqualTo(kMaxPatternTitleLength));
+      // Ensure no lone UTF-16 surrogates remain
+      for (final unit in copy.codeUnits) {
+        final isHigh = unit >= 0xD800 && unit <= 0xDBFF;
+        final isLow = unit >= 0xDC00 && unit <= 0xDFFF;
+        expect(isHigh || isLow, isFalse);
+      }
+    });
+  });
 }
