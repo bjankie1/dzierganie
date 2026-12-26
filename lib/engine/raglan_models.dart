@@ -562,18 +562,103 @@ String buildBoundedCopyTitle(String original) {
   return '$trimmedBase$suffix';
 }
 
+/// Zwraca numer pierwszego rzędu podziału pod pachą (`phase == 'underarm_split'`)
+/// lub `null` dla czapki albo wzorów bez sekcji rękawów.
+int? underarmSplitRowNumber(CompiledPattern pattern) {
+  if (pattern.config.garmentType == GarmentType.hat ||
+      pattern.sleeveRows.isEmpty) {
+    return null;
+  }
+  for (final r in pattern.rows) {
+    if (r.phase == 'underarm_split') return r.rowNumber;
+  }
+  return null;
+}
+
+/// Normalizuje ciągłe kursory postępu do zakresu wzoru i wymusza blokadę
+/// rękawów przed ukończeniem podziału pod pachą (`underarm_split`).
+({int body, int sleeve}) clampContiguousProgress(
+  CompiledPattern pattern, {
+  required int lastBodyRow,
+  required int lastSleeveRow,
+}) {
+  final maxBody = pattern.rows.isNotEmpty ? pattern.rows.last.rowNumber : 0;
+  final clampedBody = lastBodyRow.clamp(0, maxBody);
+  final hasSleeves = pattern.config.garmentType != GarmentType.hat &&
+      pattern.sleeveRows.isNotEmpty;
+  final splitRow = underarmSplitRowNumber(pattern);
+  if (!hasSleeves || splitRow == null || clampedBody < splitRow) {
+    return (body: clampedBody, sleeve: 0);
+  }
+  final maxSleeve = pattern.sleeveRows.last.rowNumber;
+  return (body: clampedBody, sleeve: lastSleeveRow.clamp(0, maxSleeve));
+}
+
+/// Przełącza ciągły kursor korpusu: zaznaczenie `tappedRow > cursor` oznacza
+/// prefiks `1..tappedRow`, a kliknięcie `tappedRow <= cursor` cofa do
+/// `tappedRow - 1`. Cofnięcie poniżej `underarm_split` zeruje kursor rękawów.
+({int body, int sleeve}) toggleContiguousBodyRow(
+  CompiledPattern pattern, {
+  required int currentBody,
+  required int currentSleeve,
+  required int tappedRow,
+}) {
+  final clamped = clampContiguousProgress(
+    pattern,
+    lastBodyRow: currentBody,
+    lastSleeveRow: currentSleeve,
+  );
+  final maxBody = pattern.rows.isNotEmpty ? pattern.rows.last.rowNumber : 0;
+  final splitRow = underarmSplitRowNumber(pattern);
+  if (tappedRow <= clamped.body) {
+    final nextBody = (tappedRow - 1).clamp(0, maxBody);
+    final nextSleeve =
+        (splitRow != null && nextBody < splitRow) ? 0 : clamped.sleeve;
+    return (body: nextBody, sleeve: nextSleeve);
+  }
+  final nextBody = tappedRow.clamp(0, maxBody);
+  return (body: nextBody, sleeve: clamped.sleeve);
+}
+
+/// Przełącza ciągły kursor rękawów. Przed ukończeniem `underarm_split`
+/// (lub dla czapki / braku rękawów) zawsze zwraca `0`.
+int toggleContiguousSleeveRow(
+  CompiledPattern pattern, {
+  required int currentBody,
+  required int currentSleeve,
+  required int tappedRow,
+}) {
+  final hasSleeves = pattern.config.garmentType != GarmentType.hat &&
+      pattern.sleeveRows.isNotEmpty;
+  final splitRow = underarmSplitRowNumber(pattern);
+  if (!hasSleeves || splitRow == null || currentBody < splitRow) {
+    return 0;
+  }
+  final maxSleeve = pattern.sleeveRows.last.rowNumber;
+  final clampedSleeve = currentSleeve.clamp(0, maxSleeve);
+  if (tappedRow <= clampedSleeve) {
+    return (tappedRow - 1).clamp(0, maxSleeve);
+  }
+  return tappedRow.clamp(0, maxSleeve);
+}
+
 /// Wyznacza sekcję (`'body'` lub `'sleeves'`), numer i indeks pierwszego
 /// nieukończonego rzędu. Jeśli ukończono wszystkie rzędy, zwraca `allDone: true`
 /// i `rowNumber: null` (D-11).
 ({String section, int? rowNumber, int index, bool allDone})
     findFirstIncompleteTarget(
   CompiledPattern pattern,
-  Set<int> completedBodyRows,
-  Set<int> completedSleeveRows,
+  int lastCompletedBodyRow,
+  int lastCompletedSleeveRow,
 ) {
+  final clamped = clampContiguousProgress(
+    pattern,
+    lastBodyRow: lastCompletedBodyRow,
+    lastSleeveRow: lastCompletedSleeveRow,
+  );
   for (var i = 0; i < pattern.rows.length; i++) {
     final r = pattern.rows[i];
-    if (!completedBodyRows.contains(r.rowNumber)) {
+    if (r.rowNumber > clamped.body) {
       return (
         section: 'body',
         rowNumber: r.rowNumber,
@@ -587,7 +672,7 @@ String buildBoundedCopyTitle(String original) {
   if (hasSleeves) {
     for (var i = 0; i < pattern.sleeveRows.length; i++) {
       final r = pattern.sleeveRows[i];
-      if (!completedSleeveRows.contains(r.rowNumber)) {
+      if (r.rowNumber > clamped.sleeve) {
         return (
           section: 'sleeves',
           rowNumber: r.rowNumber,

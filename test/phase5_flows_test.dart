@@ -101,8 +101,8 @@ class FakeCloudProjectsService implements CloudProjectsService {
     ({
       String projectId,
       RaglanConfig config,
-      Set<int> completedBodyRows,
-      Set<int> completedSleeveRows,
+      int lastCompletedBodyRow,
+      int lastCompletedSleeveRow,
       String notes,
     })
   >
@@ -159,8 +159,8 @@ class FakeCloudProjectsService implements CloudProjectsService {
   Future<String?> saveProject({
     required String projectId,
     required RaglanConfig config,
-    required Set<int> completedBodyRows,
-    required Set<int> completedSleeveRows,
+    required int lastCompletedBodyRow,
+    required int lastCompletedSleeveRow,
     String notes = '',
   }) async {
     saveCalls++;
@@ -182,8 +182,8 @@ class FakeCloudProjectsService implements CloudProjectsService {
     savedPayloads.add((
       projectId: docId,
       config: syncedConfig,
-      completedBodyRows: Set<int>.from(completedBodyRows),
-      completedSleeveRows: Set<int>.from(completedSleeveRows),
+      lastCompletedBodyRow: lastCompletedBodyRow,
+      lastCompletedSleeveRow: lastCompletedSleeveRow,
       notes: notes,
     ));
 
@@ -194,12 +194,21 @@ class FakeCloudProjectsService implements CloudProjectsService {
       if (hookResult != null) return hookResult;
 
       final compiled = RaglanEngine.calculatePattern(syncedConfig);
-      final validBody = compiled.rows.map((r) => r.rowNumber).toSet();
-      final body = completedBodyRows.intersection(validBody);
-      final validSleeve = syncedConfig.garmentType == GarmentType.hat
-          ? <int>{}
-          : compiled.sleeveRows.map((r) => r.rowNumber).toSet();
-      final sleeve = completedSleeveRows.intersection(validSleeve);
+      final clamped = clampContiguousProgress(
+        compiled,
+        lastBodyRow: lastCompletedBodyRow,
+        lastSleeveRow: lastCompletedSleeveRow,
+      );
+      final hasSleeves = syncedConfig.garmentType != GarmentType.hat &&
+          compiled.sleeveRows.isNotEmpty;
+      final completedBodyCount =
+          compiled.rows.where((r) => r.rowNumber <= clamped.body).length;
+      final completedSleeveCount = hasSleeves
+          ? compiled.sleeveRows
+                .where((r) => r.rowNumber <= clamped.sleeve)
+                .length
+          : 0;
+      final totalSleeveCount = hasSleeves ? compiled.sleeveRows.length : 0;
 
       _clockTick++;
       final now = DateTime(2026, 12, 25, 12, 0, _clockTick);
@@ -211,15 +220,15 @@ class FakeCloudProjectsService implements CloudProjectsService {
         titlePl: cleanTitle,
         garmentType: syncedConfig.garmentType,
         config: syncedConfig,
-        completedBodyRows: body,
-        completedSleeveRows: sleeve,
+        lastCompletedBodyRow: clamped.body,
+        lastCompletedSleeveRow: clamped.sleeve,
         notes: notes,
         createdAt: existingIdx >= 0 ? store[existingIdx].createdAt : now,
         updatedAt: now,
-        completedBodyCount: body.length,
+        completedBodyCount: completedBodyCount,
         totalBodyCount: compiled.rows.length,
-        completedSleeveCount: sleeve.length,
-        totalSleeveCount: validSleeve.length,
+        completedSleeveCount: completedSleeveCount,
+        totalSleeveCount: totalSleeveCount,
       );
       if (existingIdx >= 0) {
         store[existingIdx] = saved;
@@ -240,8 +249,8 @@ class FakeCloudProjectsService implements CloudProjectsService {
     return saveProject(
       projectId: project.projectId,
       config: project.config.copyWith(titlePl: newTitlePl),
-      completedBodyRows: project.completedBodyRows,
-      completedSleeveRows: project.completedSleeveRows,
+      lastCompletedBodyRow: project.lastCompletedBodyRow,
+      lastCompletedSleeveRow: project.lastCompletedSleeveRow,
       notes: project.notes,
     );
   }
@@ -300,19 +309,26 @@ SavedCloudProject _makeSavedProject({
   required String uid,
   String ownerEmail = 'knitter@example.com',
   required RaglanConfig config,
-  Set<int> completedBodyRows = const {},
-  Set<int> completedSleeveRows = const {},
+  int lastCompletedBodyRow = 0,
+  int lastCompletedSleeveRow = 0,
   String notes = '',
   DateTime? createdAt,
   DateTime? updatedAt,
 }) {
   final compiled = RaglanEngine.calculatePattern(config);
-  final validBody = compiled.rows.map((r) => r.rowNumber).toSet();
-  final validSleeve = config.garmentType == GarmentType.hat
-      ? <int>{}
-      : compiled.sleeveRows.map((r) => r.rowNumber).toSet();
-  final body = completedBodyRows.intersection(validBody);
-  final sleeve = completedSleeveRows.intersection(validSleeve);
+  final clamped = clampContiguousProgress(
+    compiled,
+    lastBodyRow: lastCompletedBodyRow,
+    lastSleeveRow: lastCompletedSleeveRow,
+  );
+  final hasSleeves =
+      config.garmentType != GarmentType.hat && compiled.sleeveRows.isNotEmpty;
+  final completedBodyCount =
+      compiled.rows.where((r) => r.rowNumber <= clamped.body).length;
+  final completedSleeveCount = hasSleeves
+      ? compiled.sleeveRows.where((r) => r.rowNumber <= clamped.sleeve).length
+      : 0;
+  final totalSleeveCount = hasSleeves ? compiled.sleeveRows.length : 0;
   return SavedCloudProject(
     projectId: projectId,
     ownerId: uid,
@@ -320,15 +336,15 @@ SavedCloudProject _makeSavedProject({
     titlePl: config.titlePl,
     garmentType: config.garmentType,
     config: config,
-    completedBodyRows: body,
-    completedSleeveRows: sleeve,
+    lastCompletedBodyRow: clamped.body,
+    lastCompletedSleeveRow: clamped.sleeve,
     notes: notes,
     createdAt: createdAt ?? DateTime(2026, 12, 20, 10, 0),
     updatedAt: updatedAt ?? DateTime(2026, 12, 24, 15, 30),
-    completedBodyCount: body.length,
+    completedBodyCount: completedBodyCount,
     totalBodyCount: compiled.rows.length,
-    completedSleeveCount: sleeve.length,
-    totalSleeveCount: validSleeve.length,
+    completedSleeveCount: completedSleeveCount,
+    totalSleeveCount: totalSleeveCount,
   );
 }
 
@@ -567,7 +583,7 @@ void main() {
         expect(cloud.saveCalls, 1);
         await tester.pump(const Duration(milliseconds: 200));
         expect(cloud.saveCalls, 2);
-        expect(cloud.savedPayloads.last.completedBodyRows, contains(1));
+        expect(cloud.savedPayloads.last.lastCompletedBodyRow, 1);
 
         // Opening Lista wzorów flushes pending timer immediately and shows no manual save banner
         await tester.tap(find.byType(Checkbox).first); // uncheck row 1
@@ -576,7 +592,7 @@ void main() {
         await tester.tap(find.byKey(const Key('appbar_patterns_list_btn')));
         await _pumpSteps(tester, count: 4);
         expect(cloud.saveCalls, 3);
-        expect(cloud.savedPayloads.last.completedBodyRows, isEmpty);
+        expect(cloud.savedPayloads.last.lastCompletedBodyRow, 0);
         expect(find.textContaining('Zapisz bieżący wzór w bazie'), findsNothing);
 
         // Return to setup and test save serialization (maxConcurrentSaves == 1)
@@ -641,7 +657,7 @@ void main() {
               uid: 'u1',
               ownerEmail: 'ania@example.com',
               config: starter,
-              completedBodyRows: {1, 2, 3},
+              lastCompletedBodyRow: 3,
             ),
           ],
         );
@@ -687,7 +703,7 @@ void main() {
         final stepsAfterCancel = tester.widget<TabStepsView>(
           find.byType(TabStepsView),
         );
-        expect(stepsAfterCancel.completedBodyRows, equals({1, 2, 3}));
+        expect(stepsAfterCancel.lastCompletedBodyRow, 3);
         expect(find.text('Rząd 4'), findsOneWidget);
 
         // Back to Projekt -> submit '20' -> d06_copy_btn keeps original and creates 0% copy showing '20'
@@ -705,10 +721,10 @@ void main() {
         );
         expect(cloud.store.length, 2);
         final orig = cloud.store.firstWhere((p) => p.projectId == 'u1_started');
-        expect(orig.completedBodyRows, equals({1, 2, 3}));
+        expect(orig.lastCompletedBodyRow, 3);
         expect(orig.config.gaugeSts, 18.0);
         final copy = cloud.store.firstWhere((p) => p.projectId != 'u1_started');
-        expect(copy.completedBodyRows, isEmpty);
+        expect(copy.lastCompletedBodyRow, 0);
         expect(copy.config.gaugeSts, 20.0);
 
         // Unstarted copy: editing gauge applies immediately without dialog
@@ -1148,7 +1164,7 @@ void main() {
           config: builtInPresets['cable_pullover']!.copyWith(
             titlePl: 'Prywatny sweter Ani',
           ),
-          completedBodyRows: {1, 2, 3, 4},
+          lastCompletedBodyRow: 4,
         );
         final cloud = FakeCloudProjectsService(
           authService: auth,
@@ -1257,10 +1273,8 @@ void main() {
 
         final baseCfg = builtInPresets['wife_turquoise_cardigan']!;
         final compiledBase = RaglanEngine.calculatePattern(baseCfg);
-        final allBodyNums = compiledBase.rows.map((r) => r.rowNumber).toSet();
-        final allSleeveNums = compiledBase.sleeveRows
-            .map((r) => r.rowNumber)
-            .toSet();
+        final lastBodyNum = compiledBase.rows.last.rowNumber;
+        final lastSleeveNum = compiledBase.sleeveRows.last.rowNumber;
 
         final unstarted = _makeSavedProject(
           projectId: 'u1_unstarted',
@@ -1272,22 +1286,22 @@ void main() {
           projectId: 'u1_body45',
           uid: 'u1',
           config: baseCfg.copyWith(titlePl: 'W połowie korpusu'),
-          completedBodyRows: {for (var i = 1; i <= 45; i++) i},
+          lastCompletedBodyRow: 45,
           updatedAt: DateTime(2026, 12, 25, 9, 0),
         );
         final sleevesNext = _makeSavedProject(
           projectId: 'u1_sleeves',
           uid: 'u1',
           config: baseCfg.copyWith(titlePl: 'Czas na rękawy'),
-          completedBodyRows: allBodyNums,
+          lastCompletedBodyRow: lastBodyNum,
           updatedAt: DateTime(2026, 12, 25, 8, 0),
         );
         final allDone = _makeSavedProject(
           projectId: 'u1_done',
           uid: 'u1',
           config: baseCfg.copyWith(titlePl: 'Gotowy kardigan'),
-          completedBodyRows: allBodyNums,
-          completedSleeveRows: allSleeveNums,
+          lastCompletedBodyRow: lastBodyNum,
+          lastCompletedSleeveRow: lastSleeveNum,
           updatedAt: DateTime(2026, 12, 25, 7, 0),
         );
 
@@ -1632,7 +1646,7 @@ void main() {
           config: builtInPresets['wife_turquoise_cardigan']!.copyWith(
             titlePl: 'Prywatny wzór Ani',
           ),
-          completedBodyRows: {1, 2, 3},
+          lastCompletedBodyRow: 3,
         );
         final cloud = FakeCloudProjectsService(
           authService: auth,
@@ -1658,7 +1672,219 @@ void main() {
           cloud.savedPayloads.single.config.titlePl,
           builtInPresets['wife_turquoise_cardigan']!.titlePl,
         );
-        expect(cloud.savedPayloads.single.completedBodyRows, isEmpty);
+        expect(cloud.savedPayloads.single.lastCompletedBodyRow, 0);
+      },
+    );
+  });
+
+  group('Contiguous progress & multi-line instructions (261226-bvy)', () {
+    testWidgets(
+      'tapping row 10 marks prefix 1..10 and tapping row 6 rolls back to 5',
+      (tester) async {
+        _setViewport(tester, size: const Size(1280, 1200));
+        final auth = FakeAuthAllowlistService(
+          initialState: const AuthSessionState(cloudConfigured: true),
+        );
+        final cloud = FakeCloudProjectsService(authService: auth);
+        await tester.pumpWidget(_wrapStudio(auth: auth, cloud: cloud));
+        await _pumpSteps(tester, count: 4);
+
+        await _tapNavTab(tester, 'Instrukcja');
+        await _pumpSteps(tester, count: 4);
+
+        final scrollable = find.descendant(
+          of: find.byType(TabStepsView),
+          matching: find.byType(Scrollable),
+        ).first;
+
+        // Scroll to row 10 and tap it -> contiguous cursor jumps to 10
+        await tester.scrollUntilVisible(
+          find.text('Rząd 10'),
+          300,
+          scrollable: scrollable,
+        );
+        await _pumpSteps(tester, count: 2);
+        await tester.tap(find.text('Rząd 10'));
+        await _pumpSteps(tester, count: 2);
+        expect(
+          tester.widget<TabStepsView>(find.byType(TabStepsView)).lastCompletedBodyRow,
+          10,
+        );
+
+        // Scroll back up to row 6 (marked done) and tap it -> rollback to 5
+        await tester.scrollUntilVisible(
+          find.text('Rząd 6'),
+          -300,
+          scrollable: scrollable,
+        );
+        await _pumpSteps(tester, count: 2);
+        final row6Card = find.ancestor(
+          of: find.text('Rząd 6'),
+          matching: find.byType(Card),
+        ).first;
+        expect(
+          tester.widget<Checkbox>(
+            find.descendant(of: row6Card, matching: find.byType(Checkbox)),
+          ).value,
+          isTrue,
+        );
+        await tester.tap(find.text('Rząd 6'));
+        await _pumpSteps(tester, count: 2);
+        expect(
+          tester.widget<TabStepsView>(find.byType(TabStepsView)).lastCompletedBodyRow,
+          5,
+        );
+      },
+    );
+
+    testWidgets(
+      'sleeves are locked with banner before splitRow and unlock in parallel at splitRow',
+      (tester) async {
+        _setViewport(tester);
+        final user = FakeUser(uid: 'u1', email: 'ania@example.com');
+        final auth = FakeAuthAllowlistService(
+          initialState: AuthSessionState(
+            cloudConfigured: true,
+            user: user,
+            isAuthorized: true,
+          ),
+        );
+        final baseCfg = builtInPresets['wife_turquoise_cardigan']!;
+        final compiled = RaglanEngine.calculatePattern(baseCfg);
+        final splitRow = underarmSplitRowNumber(compiled)!;
+
+        final cloud = FakeCloudProjectsService(
+          authService: auth,
+          initialProjects: [
+            _makeSavedProject(
+              projectId: 'u1_before_split',
+              uid: 'u1',
+              config: baseCfg.copyWith(titlePl: 'Przed podziałem'),
+              lastCompletedBodyRow: splitRow - 1,
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(_wrapStudio(auth: auth, cloud: cloud));
+        await _pumpSteps(tester, count: 16);
+        await tester.pump(const Duration(milliseconds: 300));
+
+        Future<void> scrollToHeader() async {
+          final stepsScroll = tester.widget<CustomScrollView>(
+            find.descendant(
+              of: find.byType(TabStepsView),
+              matching: find.byType(CustomScrollView),
+            ),
+          );
+          stepsScroll.controller?.jumpTo(0);
+          await _pumpSteps(tester, count: 4);
+        }
+
+        // Switch to Rękawy while body is at splitRow - 1 -> locked + banner
+        await scrollToHeader();
+        await tester.tap(find.textContaining('Rękawy ('));
+        await _pumpSteps(tester, count: 4);
+
+        final expectedBanner =
+            'Rękawy dzierga się po wykonaniu podziału pod pachą (ukończ Rząd $splitRow w sekcji Karczek i korpus, aby odblokować oznaczanie okrążeń rękawów).';
+        expect(find.text(expectedBanner), findsOneWidget);
+
+        final lockedCheckbox = tester.widget<Checkbox>(
+          find.byType(Checkbox).first,
+        );
+        expect(lockedCheckbox.onChanged, isNull);
+        await tester.tap(find.text('Okrążenie rękawa 1'));
+        await _pumpSteps(tester, count: 2);
+        expect(
+          tester.widget<TabStepsView>(find.byType(TabStepsView)).lastCompletedSleeveRow,
+          0,
+        );
+
+        // Complete splitRow in Karczek i korpus (body still unfinished)
+        await tester.tap(find.textContaining('Karczek i korpus ('));
+        await _pumpSteps(tester, count: 6);
+        final bodyScroll = find.descendant(
+          of: find.byType(TabStepsView),
+          matching: find.byType(Scrollable),
+        ).first;
+        if (find.text('Rząd $splitRow').evaluate().isEmpty) {
+          await tester.scrollUntilVisible(
+            find.text('Rząd $splitRow'),
+            800,
+            scrollable: bodyScroll,
+            maxScrolls: 150,
+          );
+          await _pumpSteps(tester, count: 2);
+        }
+        await tester.tap(find.text('Rząd $splitRow'));
+        await _pumpSteps(tester, count: 2);
+        expect(
+          tester.widget<TabStepsView>(find.byType(TabStepsView)).lastCompletedBodyRow,
+          splitRow,
+        );
+
+        // Switch back to Rękawy -> unlocked, banner gone, tapping advances sleeve cursor independently
+        await scrollToHeader();
+        await tester.tap(find.textContaining('Rękawy ('));
+        await _pumpSteps(tester, count: 4);
+        expect(find.text(expectedBanner), findsNothing);
+
+        final unlockedCheckbox = tester.widget<Checkbox>(
+          find.byType(Checkbox).first,
+        );
+        expect(unlockedCheckbox.onChanged, isNotNull);
+
+        await tester.tap(find.text('Okrążenie rękawa 1'));
+        await _pumpSteps(tester, count: 2);
+        final stepsAfterSleeve = tester.widget<TabStepsView>(
+          find.byType(TabStepsView),
+        );
+        expect(stepsAfterSleeve.lastCompletedSleeveRow, 1);
+        expect(stepsAfterSleeve.lastCompletedBodyRow, splitRow);
+      },
+    );
+
+    testWidgets(
+      'instruction blocks render with zone headers and bullets, without SelectableText or raw arrow separator',
+      (tester) async {
+        _setViewport(tester);
+        final auth = FakeAuthAllowlistService(
+          initialState: const AuthSessionState(cloudConfigured: true),
+        );
+        final cloud = FakeCloudProjectsService(authService: auth);
+        await tester.pumpWidget(_wrapStudio(auth: auth, cloud: cloud));
+        await _pumpSteps(tester, count: 4);
+
+        await _tapNavTab(tester, 'Instrukcja');
+        await _pumpSteps(tester, count: 4);
+
+        final stepsScope = find.byType(TabStepsView);
+        expect(
+          find.descendant(
+            of: stepsScope,
+            matching: find.byType(SelectableText),
+          ),
+          findsNothing,
+        );
+
+        final allRichTexts = find.descendant(
+          of: stepsScope,
+          matching: find.byType(RichText),
+        );
+        var foundBullet = false;
+        var foundZoneHeader = false;
+        for (final el in allRichTexts.evaluate()) {
+          final text = (el.widget as RichText).text.toPlainText();
+          expect(
+            text.contains(' -> '),
+            isFalse,
+            reason: 'Raw arrow separator leaked into rendered text: $text',
+          );
+          if (text.trim() == '•') foundBullet = true;
+          if (text.contains('Prawy przód')) foundZoneHeader = true;
+        }
+        expect(foundBullet, isTrue);
+        expect(foundZoneHeader, isTrue);
       },
     );
   });

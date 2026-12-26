@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pracownia_raglanu/engine/raglan_engine.dart';
 import 'package:pracownia_raglanu/engine/raglan_models.dart';
 import 'package:pracownia_raglanu/engine/stitch_catalog.dart';
+import 'package:pracownia_raglanu/services/cloud_projects_service.dart';
 
 void main() {
   test('all built-in presets pass all 7 invariants', () {
@@ -313,8 +314,7 @@ void main() {
       final p = RaglanEngine.calculatePattern(
         builtInPresets['wife_turquoise_cardigan']!,
       );
-      final completedBody = {p.rows[0].rowNumber, p.rows[1].rowNumber};
-      final target = findFirstIncompleteTarget(p, completedBody, const {});
+      final target = findFirstIncompleteTarget(p, p.rows[1].rowNumber, 0);
       expect(target.section, equals('body'));
       expect(target.rowNumber, equals(p.rows[2].rowNumber));
       expect(target.index, equals(2));
@@ -325,9 +325,11 @@ void main() {
       final p = RaglanEngine.calculatePattern(
         builtInPresets['wife_turquoise_cardigan']!,
       );
-      final allBody = p.rows.map((r) => r.rowNumber).toSet();
-      final completedSleeves = {p.sleeveRows[0].rowNumber};
-      final target = findFirstIncompleteTarget(p, allBody, completedSleeves);
+      final target = findFirstIncompleteTarget(
+        p,
+        p.rows.last.rowNumber,
+        p.sleeveRows[0].rowNumber,
+      );
       expect(target.section, equals('sleeves'));
       expect(target.rowNumber, equals(p.sleeveRows[1].rowNumber));
       expect(target.index, equals(1));
@@ -338,8 +340,11 @@ void main() {
       final hat = RaglanEngine.calculatePattern(
         builtInPresets['raglan_hat']!,
       );
-      final allHatBody = hat.rows.map((r) => r.rowNumber).toSet();
-      final hatTarget = findFirstIncompleteTarget(hat, allHatBody, const {});
+      final hatTarget = findFirstIncompleteTarget(
+        hat,
+        hat.rows.last.rowNumber,
+        0,
+      );
       expect(hatTarget.allDone, isTrue);
       expect(hatTarget.rowNumber, isNull);
       expect(hatTarget.section, equals('body'));
@@ -348,18 +353,163 @@ void main() {
       final cardigan = RaglanEngine.calculatePattern(
         builtInPresets['wife_turquoise_cardigan']!,
       );
-      final allCardiganBody = cardigan.rows.map((r) => r.rowNumber).toSet();
-      final allCardiganSleeves =
-          cardigan.sleeveRows.map((r) => r.rowNumber).toSet();
       final cardTarget = findFirstIncompleteTarget(
         cardigan,
-        allCardiganBody,
-        allCardiganSleeves,
+        cardigan.rows.last.rowNumber,
+        cardigan.sleeveRows.last.rowNumber,
       );
       expect(cardTarget.allDone, isTrue);
       expect(cardTarget.rowNumber, isNull);
       expect(cardTarget.section, equals('body'));
       expect(cardTarget.index, equals(0));
+    });
+  });
+
+  group('Contiguous row cursors & Firestore compatibility (261226-bvy)', () {
+    test('underarmSplitRowNumber matches totalYokeRows + 1 for cardigan/pullover and null for hat', () {
+      final cardigan = RaglanEngine.calculatePattern(
+        builtInPresets['wife_turquoise_cardigan']!,
+      );
+      final pullover = RaglanEngine.calculatePattern(
+        builtInPresets['cable_pullover']!,
+      );
+      final hat = RaglanEngine.calculatePattern(
+        builtInPresets['raglan_hat']!,
+      );
+
+      expect(
+        underarmSplitRowNumber(cardigan),
+        equals(cardigan.summary.totalYokeRows + 1),
+      );
+      expect(
+        underarmSplitRowNumber(pullover),
+        equals(pullover.summary.totalYokeRows + 1),
+      );
+      expect(underarmSplitRowNumber(hat), isNull);
+    });
+
+    test('body forward prefix marking and rollback work contiguously', () {
+      final p = RaglanEngine.calculatePattern(
+        builtInPresets['wife_turquoise_cardigan']!,
+      );
+      final forward = toggleContiguousBodyRow(
+        p,
+        currentBody: 4,
+        currentSleeve: 0,
+        tappedRow: 10,
+      );
+      expect(forward.body, equals(10));
+      expect(forward.sleeve, equals(0));
+
+      final rollback = toggleContiguousBodyRow(
+        p,
+        currentBody: 10,
+        currentSleeve: 0,
+        tappedRow: 6,
+      );
+      expect(rollback.body, equals(5));
+      expect(rollback.sleeve, equals(0));
+    });
+
+    test('sleeves lock before splitRow, allow parallel knitting after splitRow, and reset only below splitRow', () {
+      final p = RaglanEngine.calculatePattern(
+        builtInPresets['wife_turquoise_cardigan']!,
+      );
+      final splitRow = underarmSplitRowNumber(p)!;
+      expect(splitRow, lessThan(p.rows.last.rowNumber));
+
+      // Before splitRow: locked to 0
+      expect(
+        clampContiguousProgress(p, lastBodyRow: splitRow - 1, lastSleeveRow: 5),
+        equals((body: splitRow - 1, sleeve: 0)),
+      );
+      expect(
+        toggleContiguousSleeveRow(
+          p,
+          currentBody: splitRow - 1,
+          currentSleeve: 0,
+          tappedRow: 3,
+        ),
+        equals(0),
+      );
+
+      // At splitRow (body unfinished): parallel sleeve knitting enabled
+      final sleeveForward = toggleContiguousSleeveRow(
+        p,
+        currentBody: splitRow,
+        currentSleeve: 0,
+        tappedRow: 4,
+      );
+      expect(sleeveForward, equals(4));
+      final sleeveRollback = toggleContiguousSleeveRow(
+        p,
+        currentBody: splitRow,
+        currentSleeve: 4,
+        tappedRow: 2,
+      );
+      expect(sleeveRollback, equals(1));
+
+      // Roll back body to >= splitRow: preserves sleeve progress
+      final bodyKeepSleeve = toggleContiguousBodyRow(
+        p,
+        currentBody: splitRow + 5,
+        currentSleeve: 4,
+        tappedRow: splitRow + 1,
+      );
+      expect(bodyKeepSleeve.body, equals(splitRow));
+      expect(bodyKeepSleeve.sleeve, equals(4));
+
+      // Roll back body below splitRow: resets sleeve cursor to 0
+      final bodyResetSleeve = toggleContiguousBodyRow(
+        p,
+        currentBody: splitRow + 5,
+        currentSleeve: 4,
+        tappedRow: splitRow,
+      );
+      expect(bodyResetSleeve.body, equals(splitRow - 1));
+      expect(bodyResetSleeve.sleeve, equals(0));
+
+      // Hat always keeps sleeve cursor at 0
+      final hat = RaglanEngine.calculatePattern(builtInPresets['raglan_hat']!);
+      expect(
+        clampContiguousProgress(hat, lastBodyRow: 10, lastSleeveRow: 5),
+        equals((body: 10, sleeve: 0)),
+      );
+      expect(
+        toggleContiguousSleeveRow(
+          hat,
+          currentBody: hat.rows.last.rowNumber,
+          currentSleeve: 0,
+          tappedRow: 1,
+        ),
+        equals(0),
+      );
+    });
+
+    test('encodeRowCursor, decodeMaxRowCursor, and legacy normalization match Firestore wire rules', () {
+      expect(CloudProjectsService.encodeRowCursor(0), equals('[]'));
+      expect(CloudProjectsService.encodeRowCursor(-3), equals('[]'));
+      expect(CloudProjectsService.encodeRowCursor(45), equals('[45]'));
+
+      expect(CloudProjectsService.decodeMaxRowCursor([1, 2, 4]), equals(4));
+      expect(CloudProjectsService.decodeMaxRowCursor([45]), equals(45));
+      expect(CloudProjectsService.decodeMaxRowCursor([]), equals(0));
+      expect(CloudProjectsService.decodeMaxRowCursor({}), equals(0));
+      expect(
+        CloudProjectsService.decodeMaxRowCursor([-2, 'x', double.nan, 7.0]),
+        equals(7),
+      );
+      expect(CloudProjectsService.decodeMaxRowCursor([-5, -1]), equals(0));
+
+      final p = RaglanEngine.calculatePattern(
+        builtInPresets['wife_turquoise_cardigan']!,
+      );
+      final normalized = clampContiguousProgress(
+        p,
+        lastBodyRow: CloudProjectsService.decodeMaxRowCursor([1, 2, 4]),
+        lastSleeveRow: CloudProjectsService.decodeMaxRowCursor([1, 2]),
+      );
+      expect(normalized, equals((body: 4, sleeve: 0)));
     });
   });
 

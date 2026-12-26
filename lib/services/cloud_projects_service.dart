@@ -18,8 +18,8 @@ class SavedCloudProject {
     required this.titlePl,
     required this.garmentType,
     required this.config,
-    required this.completedBodyRows,
-    required this.completedSleeveRows,
+    required this.lastCompletedBodyRow,
+    required this.lastCompletedSleeveRow,
     required this.notes,
     this.createdAt,
     this.updatedAt,
@@ -35,8 +35,8 @@ class SavedCloudProject {
   final String titlePl;
   final GarmentType garmentType;
   final RaglanConfig config;
-  final Set<int> completedBodyRows;
-  final Set<int> completedSleeveRows;
+  final int lastCompletedBodyRow;
+  final int lastCompletedSleeveRow;
   final String notes;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -54,6 +54,25 @@ class CloudProjectsService {
 
   final AuthAllowlistService authService;
   static final math.Random _rng = math.Random();
+
+  /// Koduje ciągły kursor do formatu zgodnego z niezmienionym `firestore.rules`
+  /// (`'[]'` dla `<= 0`, `'[$cursor]'` dla `> 0`; długość `2..4096`).
+  static String encodeRowCursor(int cursor) =>
+      cursor <= 0 ? '[]' : '[$cursor]';
+
+  /// Odczytuje zarówno stare tablice `[1,2,3,4]`, jak i nowe `[4]` biorąc
+  /// maksimum z poprawnych, skończonych wartości liczbowych (`>= 0`).
+  static int decodeMaxRowCursor(dynamic raw) {
+    if (raw is! List) return 0;
+    var maxVal = 0;
+    for (final item in raw) {
+      if (item is num && item.isFinite) {
+        final v = item.toInt();
+        if (v > maxVal) maxVal = v;
+      }
+    }
+    return maxVal;
+  }
 
   static String generatePatternId() {
     final ts = DateTime.now().millisecondsSinceEpoch;
@@ -131,20 +150,21 @@ class CloudProjectsService {
         final syncedConfig = parsedCfg.copyWith(titlePl: resolvedTitle);
         final compiled = RaglanEngine.calculatePattern(syncedConfig);
 
-        final rawBodySet = bodyRaw is List
-            ? bodyRaw.whereType<num>().map((e) => e.toInt()).toSet()
-            : <int>{};
-        final rawSleeveSet = sleeveRaw is List
-            ? sleeveRaw.whereType<num>().map((e) => e.toInt()).toSet()
-            : <int>{};
-
-        final validBodyNumbers = compiled.rows.map((r) => r.rowNumber).toSet();
-        final filteredBodySet = rawBodySet.intersection(validBodyNumbers);
-        final hasSleeves = syncedConfig.garmentType != GarmentType.hat;
-        final validSleeveNumbers = hasSleeves
-            ? compiled.sleeveRows.map((r) => r.rowNumber).toSet()
-            : <int>{};
-        final filteredSleeveSet = rawSleeveSet.intersection(validSleeveNumbers);
+        final clamped = clampContiguousProgress(
+          compiled,
+          lastBodyRow: decodeMaxRowCursor(bodyRaw),
+          lastSleeveRow: decodeMaxRowCursor(sleeveRaw),
+        );
+        final hasSleeves = syncedConfig.garmentType != GarmentType.hat &&
+            compiled.sleeveRows.isNotEmpty;
+        final completedBodyCount =
+            compiled.rows.where((r) => r.rowNumber <= clamped.body).length;
+        final completedSleeveCount = hasSleeves
+            ? compiled.sleeveRows
+                .where((r) => r.rowNumber <= clamped.sleeve)
+                .length
+            : 0;
+        final totalSleeveCount = hasSleeves ? compiled.sleeveRows.length : 0;
 
         final createdTs = d['createdAt'];
         final updatedTs = d['updatedAt'];
@@ -156,15 +176,15 @@ class CloudProjectsService {
             titlePl: resolvedTitle,
             garmentType: GarmentType.fromId(d['garmentType'] as String?),
             config: syncedConfig,
-            completedBodyRows: filteredBodySet,
-            completedSleeveRows: filteredSleeveSet,
+            lastCompletedBodyRow: clamped.body,
+            lastCompletedSleeveRow: clamped.sleeve,
             notes: d['notes'] as String? ?? '',
             createdAt: createdTs is Timestamp ? createdTs.toDate() : null,
             updatedAt: updatedTs is Timestamp ? updatedTs.toDate() : null,
-            completedBodyCount: filteredBodySet.length,
+            completedBodyCount: completedBodyCount,
             totalBodyCount: compiled.rows.length,
-            completedSleeveCount: filteredSleeveSet.length,
-            totalSleeveCount: validSleeveNumbers.length,
+            completedSleeveCount: completedSleeveCount,
+            totalSleeveCount: totalSleeveCount,
           ),
         );
       } catch (_) {
@@ -182,8 +202,8 @@ class CloudProjectsService {
   Future<String?> saveProject({
     required String projectId,
     required RaglanConfig config,
-    required Set<int> completedBodyRows,
-    required Set<int> completedSleeveRows,
+    required int lastCompletedBodyRow,
+    required int lastCompletedSleeveRow,
     String notes = '',
   }) async {
     final db = _db;
@@ -197,8 +217,8 @@ class CloudProjectsService {
     final cleanTitle = _boundedTitle(config.titlePl);
     final syncedConfig = config.copyWith(titlePl: cleanTitle);
     final configJson = jsonEncode(syncedConfig.toJson());
-    final bodyJson = jsonEncode(completedBodyRows.toList()..sort());
-    final sleeveJson = jsonEncode(completedSleeveRows.toList()..sort());
+    final bodyJson = encodeRowCursor(lastCompletedBodyRow);
+    final sleeveJson = encodeRowCursor(lastCompletedSleeveRow);
     final cleanNotes = truncateUtf16Safe(notes, 2000);
 
     if (utf8.encode(configJson).length > 16384) {
@@ -258,8 +278,8 @@ class CloudProjectsService {
     return saveProject(
       projectId: project.projectId,
       config: project.config.copyWith(titlePl: newTitlePl),
-      completedBodyRows: project.completedBodyRows,
-      completedSleeveRows: project.completedSleeveRows,
+      lastCompletedBodyRow: project.lastCompletedBodyRow,
+      lastCompletedSleeveRow: project.lastCompletedSleeveRow,
       notes: project.notes,
     );
   }

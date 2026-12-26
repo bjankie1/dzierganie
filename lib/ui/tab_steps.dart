@@ -11,8 +11,8 @@ class TabStepsView extends StatefulWidget {
   const TabStepsView({
     super.key,
     required this.pattern,
-    required this.completedBodyRows,
-    required this.completedSleeveRows,
+    required this.lastCompletedBodyRow,
+    required this.lastCompletedSleeveRow,
     required this.authState,
     required this.onToggleBodyRow,
     required this.onToggleSleeveRow,
@@ -28,8 +28,8 @@ class TabStepsView extends StatefulWidget {
   });
 
   final CompiledPattern pattern;
-  final Set<int> completedBodyRows;
-  final Set<int> completedSleeveRows;
+  final int lastCompletedBodyRow;
+  final int lastCompletedSleeveRow;
   final AuthSessionState authState;
   final ValueChanged<int> onToggleBodyRow;
   final ValueChanged<int> onToggleSleeveRow;
@@ -80,8 +80,8 @@ class _TabStepsViewState extends State<TabStepsView> {
   }
 
   void _syncOpenFocus() {
-    if (widget.completedBodyRows.isEmpty &&
-        widget.completedSleeveRows.isEmpty) {
+    if (widget.lastCompletedBodyRow <= 0 &&
+        widget.lastCompletedSleeveRow <= 0) {
       _showAllDoneBanner = false;
       _targetRowNumber = null;
       return;
@@ -89,8 +89,8 @@ class _TabStepsViewState extends State<TabStepsView> {
     if (_showAllDoneBanner &&
         !findFirstIncompleteTarget(
           widget.pattern,
-          widget.completedBodyRows,
-          widget.completedSleeveRows,
+          widget.lastCompletedBodyRow,
+          widget.lastCompletedSleeveRow,
         ).allDone) {
       _showAllDoneBanner = false;
     }
@@ -101,8 +101,8 @@ class _TabStepsViewState extends State<TabStepsView> {
       _hideDone = false;
       final target = findFirstIncompleteTarget(
         widget.pattern,
-        widget.completedBodyRows,
-        widget.completedSleeveRows,
+        widget.lastCompletedBodyRow,
+        widget.lastCompletedSleeveRow,
       );
       _section = target.section;
       _targetSection = target.section;
@@ -167,7 +167,7 @@ class _TabStepsViewState extends State<TabStepsView> {
       );
       return;
     }
-    if (jumps >= 18) return;
+    if (jumps >= 28) return;
 
     // Leniwy SliverList.builder nie buduje elementów poza ekranem (Pitfall 6).
     // Mierzymy faktyczną wysokość i numery aktualnie zamontowanych kart,
@@ -306,14 +306,14 @@ class _TabStepsViewState extends State<TabStepsView> {
   void _jumpToNext() {
     if (_section == 'body') {
       final next = widget.pattern.rows
-          .where((r) => !widget.completedBodyRows.contains(r.rowNumber))
+          .where((r) => r.rowNumber > widget.lastCompletedBodyRow)
           .firstOrNull;
       if (next != null) {
         widget.onShowRowIn3D(next.rowNumber);
       }
     } else {
       final next = widget.pattern.sleeveRows
-          .where((r) => !widget.completedSleeveRows.contains(r.rowNumber))
+          .where((r) => r.rowNumber > widget.lastCompletedSleeveRow)
           .firstOrNull;
       if (next != null) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -337,6 +337,9 @@ class _TabStepsViewState extends State<TabStepsView> {
         : StudioColors.tealDark;
     final isHat = widget.pattern.config.garmentType == GarmentType.hat;
     final hasSleeves = !isHat && widget.pattern.sleeveRows.isNotEmpty;
+    final splitRow = underarmSplitRowNumber(widget.pattern);
+    final sleevesUnlocked = hasSleeves &&
+        (splitRow == null || widget.lastCompletedBodyRow >= splitRow);
     final showBody = _section == 'body' || !hasSleeves;
     final isSignedInWithoutAccess = widget.authState.cloudConfigured &&
         widget.authState.isSignedIn &&
@@ -345,13 +348,15 @@ class _TabStepsViewState extends State<TabStepsView> {
     final bodyTotal = widget.pattern.rows.length;
     final sleeveTotal = widget.pattern.sleeveRows.length;
     final total = showBody ? bodyTotal : sleeveTotal;
-    final doneCount = showBody
-        ? widget.pattern.rows
-              .where((r) => widget.completedBodyRows.contains(r.rowNumber))
+    final bodyDoneCount = widget.pattern.rows
+        .where((r) => r.rowNumber <= widget.lastCompletedBodyRow)
+        .length;
+    final sleeveDoneCount = hasSleeves
+        ? widget.pattern.sleeveRows
+              .where((r) => r.rowNumber <= widget.lastCompletedSleeveRow)
               .length
-        : widget.pattern.sleeveRows
-              .where((r) => widget.completedSleeveRows.contains(r.rowNumber))
-              .length;
+        : 0;
+    final doneCount = showBody ? bodyDoneCount : sleeveDoneCount;
     final pct = total > 0 ? doneCount / total : 0.0;
 
     final phases = <String, String>{};
@@ -371,7 +376,7 @@ class _TabStepsViewState extends State<TabStepsView> {
     final filteredBody = showBody
         ? widget.pattern.rows.where((r) {
             if (_phaseFilter != 'all' && r.phase != _phaseFilter) return false;
-            if (_hideDone && widget.completedBodyRows.contains(r.rowNumber)) {
+            if (_hideDone && r.rowNumber <= widget.lastCompletedBodyRow) {
               return false;
             }
             return true;
@@ -381,7 +386,7 @@ class _TabStepsViewState extends State<TabStepsView> {
     final filteredSleeves = !showBody
         ? widget.pattern.sleeveRows.where((r) {
             if (_phaseFilter != 'all' && r.phase != _phaseFilter) return false;
-            if (_hideDone && widget.completedSleeveRows.contains(r.rowNumber)) {
+            if (_hideDone && r.rowNumber <= widget.lastCompletedSleeveRow) {
               return false;
             }
             return true;
@@ -464,8 +469,7 @@ class _TabStepsViewState extends State<TabStepsView> {
                                   ),
                                   onPressed: () => _confirmResetProgress(
                                     context,
-                                    widget.completedBodyRows.length +
-                                        widget.completedSleeveRows.length,
+                                    bodyDoneCount + sleeveDoneCount,
                                   ),
                                   icon: const Icon(Icons.restart_alt),
                                 ),
@@ -495,6 +499,45 @@ class _TabStepsViewState extends State<TabStepsView> {
                             ),
                           ],
                         ),
+                        if (!showBody && !sleevesUnlocked) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: StudioColors.amber.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: StudioColors.amber.withValues(
+                                  alpha: 0.4,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(
+                                  Icons.lock_outline,
+                                  size: 18,
+                                  color: StudioColors.amber,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Rękawy dzierga się po wykonaniu podziału pod pachą (ukończ Rząd $splitRow w sekcji Karczek i korpus, aby odblokować oznaczanie okrążeń rękawów).',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.4,
+                                      color: theme.colorScheme.onSurface,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         if (_showAllDoneBanner) ...[
                           const SizedBox(height: 8),
                           Container(
@@ -640,9 +683,7 @@ class _TabStepsViewState extends State<TabStepsView> {
                   itemBuilder: (context, idx) {
                     if (showBody) {
                       final r = filteredBody[idx];
-                      final done = widget.completedBodyRows.contains(
-                        r.rowNumber,
-                      );
+                      final done = r.rowNumber <= widget.lastCompletedBodyRow;
                       final isTarget = _targetRowNumber == r.rowNumber &&
                           _targetSection == 'body';
                       return _BodyRowCard(
@@ -655,15 +696,14 @@ class _TabStepsViewState extends State<TabStepsView> {
                       );
                     }
                     final r = filteredSleeves[idx];
-                    final done = widget.completedSleeveRows.contains(
-                      r.rowNumber,
-                    );
+                    final done = r.rowNumber <= widget.lastCompletedSleeveRow;
                     final isTarget = _targetRowNumber == r.rowNumber &&
                         _targetSection == 'sleeves';
                     return _SleeveRowCard(
                       key: isTarget ? _targetRowKey : null,
                       row: r,
                       done: done,
+                      locked: !sleevesUnlocked,
                       onToggle: () => widget.onToggleSleeveRow(r.rowNumber),
                     );
                   },
@@ -726,8 +766,9 @@ class _BodyRowCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Semantics(
-                      label:
-                          'Oznacz rząd ${row.rowNumber} korpusu jako ukończony',
+                      label: done
+                          ? 'Cofnij postęp od rzędu ${row.rowNumber}'
+                          : 'Oznacz rzędy do ${row.rowNumber} jako ukończone',
                       checked: done,
                       child: SizedBox(
                         width: 48,
@@ -775,12 +816,9 @@ class _BodyRowCard extends StatelessWidget {
                           ),
                           const SizedBox(height: 8),
                           for (final line in row.instructionsPl)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: _HighlightedInstructionText(
-                                text: line,
-                                dimmed: done,
-                              ),
+                            _InstructionStepBlock(
+                              rawInstruction: line,
+                              dimmed: done,
                             ),
                           const SizedBox(height: 6),
                           Wrap(
@@ -837,11 +875,13 @@ class _SleeveRowCard extends StatelessWidget {
     super.key,
     required this.row,
     required this.done,
+    required this.locked,
     required this.onToggle,
   });
 
   final SleeveRow row;
   final bool done;
+  final bool locked;
   final VoidCallback onToggle;
 
   @override
@@ -855,7 +895,7 @@ class _SleeveRowCard extends StatelessWidget {
             : null,
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: onToggle,
+          onTap: locked ? null : onToggle,
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -875,15 +915,18 @@ class _SleeveRowCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Semantics(
-                      label:
-                          'Oznacz okrążenie rękawa ${row.rowNumber} jako ukończone',
+                      label: locked
+                          ? 'Okrążenie rękawa ${row.rowNumber} zablokowane do wykonania podziału pod pachą'
+                          : (done
+                                ? 'Cofnij postęp od okrążenia rękawa ${row.rowNumber}'
+                                : 'Oznacz okrążenia rękawa do ${row.rowNumber} jako ukończone'),
                       checked: done,
                       child: SizedBox(
                         width: 48,
                         height: 48,
                         child: Checkbox(
                           value: done,
-                          onChanged: (_) => onToggle(),
+                          onChanged: locked ? null : (_) => onToggle(),
                         ),
                       ),
                     ),
@@ -916,12 +959,9 @@ class _SleeveRowCard extends StatelessWidget {
                           ),
                           const SizedBox(height: 8),
                           for (final line in row.instructionsPl)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: _HighlightedInstructionText(
-                                text: line,
-                                dimmed: done,
-                              ),
+                            _InstructionStepBlock(
+                              rawInstruction: line,
+                              dimmed: done,
                             ),
                           Text(
                             'Długość od pachy: ${fmtDec(row.cumulativeCm)} cm',
@@ -1005,6 +1045,125 @@ class _Pill extends StatelessWidget {
   }
 }
 
+class _InstructionStepBlock extends StatelessWidget {
+  const _InstructionStepBlock({
+    required this.rawInstruction,
+    required this.dimmed,
+  });
+
+  final String rawInstruction;
+  final bool dimmed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final lines = rawInstruction
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) return const SizedBox.shrink();
+
+    final bgColor = theme.colorScheme.surfaceContainerHighest.withValues(
+      alpha: dimmed ? 0.25 : 0.45,
+    );
+    final barColor =
+        dimmed ? theme.colorScheme.outlineVariant : StudioColors.teal;
+    final zoneColor = dimmed
+        ? theme.colorScheme.onSurfaceVariant
+        : theme.colorScheme.onSurface;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final line in lines)
+          Builder(
+            builder: (_) {
+              final colonIdx = line.indexOf(':');
+              final hasZone = colonIdx > 0 &&
+                  colonIdx <= 68 &&
+                  !line.substring(0, colonIdx).contains('->');
+              final zoneHeader =
+                  hasZone ? line.substring(0, colonIdx).trim() : null;
+              final bodyText =
+                  hasZone ? line.substring(colonIdx + 1).trim() : line;
+              final parts = bodyText
+                  .split(' -> ')
+                  .map((p) => p.trim())
+                  .where((p) => p.isNotEmpty)
+                  .toList();
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
+                    decoration: BoxDecoration(
+                      color: bgColor,
+                      border: Border(
+                        left: BorderSide(color: barColor, width: 3),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (zoneHeader != null && zoneHeader.isNotEmpty) ...[
+                          Text(
+                            zoneHeader,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              height: 1.3,
+                              color: zoneColor,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                        ],
+                        if (parts.length >= 2)
+                          for (var i = 0; i < parts.length; i++)
+                            Padding(
+                              padding: EdgeInsets.only(
+                                bottom: i == parts.length - 1 ? 0 : 3,
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '• ',
+                                    style:
+                                        theme.textTheme.bodyMedium?.copyWith(
+                                      height: 1.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: zoneColor,
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _HighlightedInstructionText(
+                                      text: parts[i],
+                                      dimmed: dimmed,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                        else
+                          _HighlightedInstructionText(
+                            text: parts.length == 1 ? parts.first : bodyText,
+                            dimmed: dimmed,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
 class _HighlightedInstructionText extends StatelessWidget {
   const _HighlightedInstructionText({
     required this.text,
@@ -1019,7 +1178,7 @@ class _HighlightedInstructionText extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final baseStyle = theme.textTheme.bodyMedium!.copyWith(
-      height: 1.4,
+      height: 1.5,
       color: dimmed
           ? theme.colorScheme.onSurfaceVariant
           : theme.colorScheme.onSurface,
@@ -1054,6 +1213,6 @@ class _HighlightedInstructionText extends StatelessWidget {
     if (cursor < text.length) {
       spans.add(TextSpan(text: text.substring(cursor)));
     }
-    return SelectableText.rich(TextSpan(style: baseStyle, children: spans));
+    return Text.rich(TextSpan(style: baseStyle, children: spans));
   }
 }

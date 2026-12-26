@@ -54,8 +54,8 @@ class _StudioShellState extends State<StudioShell> {
   int _vizActiveRow = 0;
   int _verifyRowNumber = 27;
 
-  Set<int> _completedBodyRows = {};
-  Set<int> _completedSleeveRows = {};
+  int _lastCompletedBodyRow = 0;
+  int _lastCompletedSleeveRow = 0;
 
   List<SavedCloudProject> _cloudProjects = const [];
   bool _isLoadingProjects = false;
@@ -77,7 +77,20 @@ class _StudioShellState extends State<StudioShell> {
   late final Future<SharedPreferences?> _prefsFuture;
 
   bool get _hasStartedProgress =>
-      _completedBodyRows.isNotEmpty || _completedSleeveRows.isNotEmpty;
+      _lastCompletedBodyRow > 0 || _lastCompletedSleeveRow > 0;
+
+  int get _completedRowsCount {
+    final bodyCount =
+        _pattern.rows.where((r) => r.rowNumber <= _lastCompletedBodyRow).length;
+    final hasSleeves = _pattern.config.garmentType != GarmentType.hat &&
+        _pattern.sleeveRows.isNotEmpty;
+    final sleeveCount = hasSleeves
+        ? _pattern.sleeveRows
+            .where((r) => r.rowNumber <= _lastCompletedSleeveRow)
+            .length
+        : 0;
+    return bodyCount + sleeveCount;
+  }
 
   @override
   void initState() {
@@ -144,8 +157,8 @@ class _StudioShellState extends State<StudioShell> {
       _hasUnsavedGuestEdits = false;
       _activeNotes = '';
       _simulateKomin = false;
-      _completedBodyRows = {};
-      _completedSleeveRows = {};
+      _lastCompletedBodyRow = 0;
+      _lastCompletedSleeveRow = 0;
       _stepsFocusToken = 0;
       _tabIndex = 0;
       _showingPatternsList = false;
@@ -302,14 +315,19 @@ class _StudioShellState extends State<StudioShell> {
 
   void _applyLoadedProject(SavedCloudProject proj, {String? rememberUid}) {
     final compiled = RaglanEngine.calculatePattern(proj.config);
+    final clamped = clampContiguousProgress(
+      compiled,
+      lastBodyRow: proj.lastCompletedBodyRow,
+      lastSleeveRow: proj.lastCompletedSleeveRow,
+    );
     setState(() {
       _activeProjectId = proj.projectId;
       _config = proj.config;
       _activeNotes = proj.notes;
       _simulateKomin = proj.config.unIncreasedNeckRows > 6;
       _pattern = compiled;
-      _completedBodyRows = Set.from(proj.completedBodyRows);
-      _completedSleeveRows = Set.from(proj.completedSleeveRows);
+      _lastCompletedBodyRow = clamped.body;
+      _lastCompletedSleeveRow = clamped.sleeve;
       _hasUnsavedGuestEdits = false;
       final maxRow = compiled.rows.isNotEmpty ? compiled.rows.last.rowNumber : 1;
       if (_vizActiveRow > maxRow) _vizActiveRow = 0;
@@ -400,8 +418,8 @@ class _StudioShellState extends State<StudioShell> {
         if (!_cloudService.canSync || startedUid == null) break;
 
         final snapshotConfig = _config;
-        final snapshotBodyRows = Set<int>.from(_completedBodyRows);
-        final snapshotSleeveRows = Set<int>.from(_completedSleeveRows);
+        final snapshotBodyRow = _lastCompletedBodyRow;
+        final snapshotSleeveRow = _lastCompletedSleeveRow;
         final snapshotNotes = _activeNotes;
 
         if (mounted) {
@@ -410,8 +428,8 @@ class _StudioShellState extends State<StudioShell> {
         final err = await _cloudService.saveProject(
           projectId: startedProjectId,
           config: snapshotConfig,
-          completedBodyRows: snapshotBodyRows,
-          completedSleeveRows: snapshotSleeveRows,
+          lastCompletedBodyRow: snapshotBodyRow,
+          lastCompletedSleeveRow: snapshotSleeveRow,
           notes: snapshotNotes,
         );
         if (!mounted) break;
@@ -482,8 +500,7 @@ class _StudioShellState extends State<StudioShell> {
     try {
       choice = await showProgressConflictDialog(
         context,
-        completedRowsCount:
-            _completedBodyRows.length + _completedSleeveRows.length,
+        completedRowsCount: _completedRowsCount,
       );
     } finally {
       _isProgressDialogOpen = false;
@@ -506,8 +523,8 @@ class _StudioShellState extends State<StudioShell> {
         _config = newConfig;
         _simulateKomin = komin;
         _pattern = compiled;
-        _completedBodyRows = {};
-        _completedSleeveRows = {};
+        _lastCompletedBodyRow = 0;
+        _lastCompletedSleeveRow = 0;
         _stepsFocusToken = 0;
         _vizActiveRow = 0;
         _verifyRowNumber = compiled.rows.any((r) => r.rowNumber == 27)
@@ -527,8 +544,8 @@ class _StudioShellState extends State<StudioShell> {
       _config = effective;
       _simulateKomin = komin;
       _pattern = compiled;
-      _completedBodyRows = {};
-      _completedSleeveRows = {};
+      _lastCompletedBodyRow = 0;
+      _lastCompletedSleeveRow = 0;
       _stepsFocusToken = 0;
       final maxRow = compiled.rows.isNotEmpty ? compiled.rows.last.rowNumber : 1;
       if (_vizActiveRow > maxRow) _vizActiveRow = 0;
@@ -541,27 +558,37 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   void _toggleBodyRow(int rowNum) {
+    final next = toggleContiguousBodyRow(
+      _pattern,
+      currentBody: _lastCompletedBodyRow,
+      currentSleeve: _lastCompletedSleeveRow,
+      tappedRow: rowNum,
+    );
     setState(() {
-      if (!_completedBodyRows.remove(rowNum)) {
-        _completedBodyRows.add(rowNum);
-      }
+      _lastCompletedBodyRow = next.body;
+      _lastCompletedSleeveRow = next.sleeve;
     });
     _scheduleAutoSave(delay: const Duration(milliseconds: 350));
   }
 
   void _toggleSleeveRow(int rowNum) {
+    final nextSleeve = toggleContiguousSleeveRow(
+      _pattern,
+      currentBody: _lastCompletedBodyRow,
+      currentSleeve: _lastCompletedSleeveRow,
+      tappedRow: rowNum,
+    );
+    if (nextSleeve == _lastCompletedSleeveRow) return;
     setState(() {
-      if (!_completedSleeveRows.remove(rowNum)) {
-        _completedSleeveRows.add(rowNum);
-      }
+      _lastCompletedSleeveRow = nextSleeve;
     });
     _scheduleAutoSave(delay: const Duration(milliseconds: 350));
   }
 
   void _resetProgress() {
     setState(() {
-      _completedBodyRows = {};
-      _completedSleeveRows = {};
+      _lastCompletedBodyRow = 0;
+      _lastCompletedSleeveRow = 0;
       _stepsFocusToken = 0;
     });
     _scheduleAutoSave(delay: const Duration(milliseconds: 350));
@@ -621,8 +648,8 @@ class _StudioShellState extends State<StudioShell> {
       _activeNotes = '';
       _simulateKomin = false;
       _pattern = compiled;
-      _completedBodyRows = {};
-      _completedSleeveRows = {};
+      _lastCompletedBodyRow = 0;
+      _lastCompletedSleeveRow = 0;
       _stepsFocusToken = 0;
       _vizActiveRow = 0;
       _verifyRowNumber = compiled.rows.any((r) => r.rowNumber == 27)
@@ -731,8 +758,8 @@ class _StudioShellState extends State<StudioShell> {
     final err = await _cloudService.saveProject(
       projectId: newId,
       config: copyConfig,
-      completedBodyRows: const {},
-      completedSleeveRows: const {},
+      lastCompletedBodyRow: 0,
+      lastCompletedSleeveRow: 0,
       notes: proj.notes,
     );
     if (!mounted || _authService.state.user?.uid != startedUid) return;
@@ -757,8 +784,8 @@ class _StudioShellState extends State<StudioShell> {
           titlePl: copyTitle,
           garmentType: copyConfig.garmentType,
           config: copyConfig,
-          completedBodyRows: const {},
-          completedSleeveRows: const {},
+          lastCompletedBodyRow: 0,
+          lastCompletedSleeveRow: 0,
           notes: proj.notes,
           totalBodyCount: compiled.rows.length,
           totalSleeveCount: copyConfig.garmentType == GarmentType.hat
@@ -825,8 +852,8 @@ class _StudioShellState extends State<StudioShell> {
           _activeNotes = '';
           _simulateKomin = false;
           _pattern = compiled;
-          _completedBodyRows = {};
-          _completedSleeveRows = {};
+          _lastCompletedBodyRow = 0;
+          _lastCompletedSleeveRow = 0;
           _stepsFocusToken = 0;
           _vizActiveRow = 0;
           _verifyRowNumber = compiled.rows.any((r) => r.rowNumber == 27)
@@ -915,8 +942,8 @@ class _StudioShellState extends State<StudioShell> {
         TabStepsView(
           key: ValueKey('steps_${_sessionEpoch}_$_activeProjectId'),
           pattern: _pattern,
-          completedBodyRows: _completedBodyRows,
-          completedSleeveRows: _completedSleeveRows,
+          lastCompletedBodyRow: _lastCompletedBodyRow,
+          lastCompletedSleeveRow: _lastCompletedSleeveRow,
           authState: auth,
           onToggleBodyRow: _toggleBodyRow,
           onToggleSleeveRow: _toggleSleeveRow,
