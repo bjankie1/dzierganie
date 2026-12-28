@@ -25,9 +25,14 @@ class DefaultFirebaseOptions {
   static const String _envDatabaseId = String.fromEnvironment(
     'FIREBASE_DATABASE_ID',
   );
+  static const String _envRecaptchaSiteKey = String.fromEnvironment(
+    'FIREBASE_RECAPTCHA_SITE_KEY',
+  );
 
   static String get databaseId =>
       _envDatabaseId.isNotEmpty ? _envDatabaseId : '(default)';
+
+  static String get recaptchaEnterpriseSiteKey => _envRecaptchaSiteKey;
 
   static bool get hasCompileTimeConfig =>
       _envApiKey.isNotEmpty && _envAppId.isNotEmpty && _envSenderId.isNotEmpty;

@@ -5,7 +5,7 @@ Aplikacja **Flutter Web / PWA** dla Małgosi do projektowania, normalizacji po p
 - **Adres wdrożenia live:** https://pracownia-raglanu-4827.web.app
 - **Projekt Firebase / GCP:** `pracownia-raglanu-4827` (region: `us-east1`)
 - **Baza Cloud Firestore:** `pracownia-raglanu-db` (Enterprise, `us-east1`)
-- **Autoryzacja i AI:** Google Sign-In + biała lista `allowed_users/{emailLower}` + Firebase AI Logic (`gemini-4-hydrogen` z fallbackiem `gemini-3.8-flash`)
+- **Autoryzacja i AI:** Google Sign-In + biała lista `allowed_users/{emailLower}` + Firebase App Check (reCAPTCHA Enterprise) + Firebase AI Logic (`gemini-4-hydrogen` z fallbackiem `gemini-3.8-flash`)
 
 ## Struktura repozytorium
 

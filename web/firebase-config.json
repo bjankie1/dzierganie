@@ -6,5 +6,6 @@
   "projectId": "pracownia-raglanu-4827",
   "storageBucket": "pracownia-raglanu-4827.firebasestorage.app",
   "databaseId": "pracownia-raglanu-db",
-  "firestoreDatabaseId": "pracownia-raglanu-db"
+  "firestoreDatabaseId": "pracownia-raglanu-db",
+  "recaptchaEnterpriseSiteKey": "6Lfh0lIuAAAAAHcmeAZqL0jUGM5V8hJpWO7WVORn"
 }
